@@ -7,6 +7,86 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+<!-- ─── Galaxy shot noise counted once, 2026-09-23 ───────────────────── -->
+
+### Fixed
+
+- **The galaxy shot noise was counted twice in σ_×** (`TODO.md` P1.5). Since
+  2026-09-01 δ_gal is a Poisson-sampled count field, so its measured P_gal
+  already contains 1/n̄. `cross_power_snr` then added `P_N,gal` = 1/n̄ again,
+  overstating σ_gal by up to 2× wherever the spectrum is shot-dominated and
+  W ≈ 1. The new `compute_uncertainty_budget(...,
+  galaxy_shot_noise_in_field=True)` subtracts 1/n̄ before the photo-z damping,
+  clipping at zero, so σ_gal = max(P_gal − 1/n̄, 0) W² + 1/n̄: smearing damps
+  the clustering, and the Poisson noise enters once.
+  `run_pipeline.observational_stage` sets it when the stored
+  `galaxy_weighting` is `"number"`, which also covers `--sweep-sigma-z`.
+  - **Unchanged:** files without the attribute (SFR-weighted, pre-September)
+    and luminosity-weighted fields, whose shot noise is ⟨L²⟩/(n̄⟨L⟩²) rather
+    than 1/n̄. The flag defaults to `False`, so all earlier numbers
+    reproduce.
+  - **New in the summary:** `P_galaxy_observed` is now the damped
+    *clustering* when the flag is on, and `galaxy_shot_noise_subtracted` is
+    recorded in the summary and the budget cache.
+  - **Effect on the 2026-09-01 forecast:** none at the quoted precision,
+    since W ≈ e⁻¹⁰⁰ in every usable bin. It matters for small σ_z.
+  - **Tests:** five in `tests/test_uncertainty_budget.py`, covering the
+    once-only count, damping of the clustering only, clipping, the preserved
+    default and the SNR increase. Two in `tests/test_pipeline.py`, covering
+    the attribute switching it on, and the other weightings or no attribute
+    leaving it off.
+
+<!-- ─── Galaxy power validated, SNR explained, σ_z sweep, 2026-09-23 ────── -->
+
+### Added
+
+- **`docs/galaxy_power_and_snr.md`**, which answers whether the galaxy power
+  spectrum is suppressed and why the SNR is ~10⁻⁴³:
+  - **The intrinsic P_gal is not low.** A lognormal, Poisson-sampled
+    synthetic field with a known b = 6.28 linear power, run through the
+    pipeline's own sub-band estimator, comes back within ~5 % for
+    k ≥ 0.09 Mpc⁻¹. The production P_gal is 1.1–1.8× *above* that, and its
+    shot-subtracted clustering is 2–7× the Sheth-Tormen expectation. That
+    excess is open (`TODO.md` P1.8).
+  - **The photo-z damped P_gal (W² ≈ 10⁻⁸⁷ in the first usable bin) is what
+    is astronomically low.**
+  - **The SNR is one bin's photo-z kernel.** In every band the first usable
+    bin is (k_⊥, k_∥) = (0.0136, 0.157) Mpc⁻¹, with W = 5.4 × 10⁻⁵⁰ /
+    3.1 × 10⁻⁴⁴ / 4.7 × 10⁻³⁹ against band SNRs of 1.3 × 10⁻⁴⁹ / 1.1 × 10⁻⁴³ /
+    2.4 × 10⁻³⁸. W = 0.5 there needs σ_z ≤ 0.021.
+- **`docs/checks/galaxy_power_check.py`** (runs on a laptop) and
+  **`docs/checks/measure_galaxy_bias.py`** (runs on the cluster and measures
+  b(k) = P_gm/P_mm from the stored density field).
+- **`run_pipeline.py --sweep-sigma-z V [V …]`** (`TODO.md` P2.3). It re-runs
+  only the uncertainty budget per σ_z on the cached spectra and writes one
+  row per value to `--sweep-output` (default `outputs/sigma_z_sweep.json`).
+  The main run's budget and summary are unaffected. There are two tests;
+  under `--smoke-test` the sweep output is redirected like the other outputs.
+- **`tests/test_fov_to_cmpc.py`** (7 tests) and seven round-trip / identity
+  tests in `tests/test_conversions.py`, which closes `TODO.md` P2.1.
+
+### Changed
+
+- **Committed figures renamed to their `figNN_` names** with `git mv`, so
+  `outputs/figures/` matches the numbering introduced on 2026-09-01. The file
+  list in `outputs/pipeline_summary.json` still gives the names the run
+  wrote.
+- **`TODO.md` refreshed.** P0.5, P1.1, P1.2, P2.1 and P2.3 (σ_z) are marked
+  done. There is a new P0 for the survey-strategy decision, and new items
+  P1.5–P1.9. `docs/HPC.md` §10.1 carries the production numbers and marks
+  §11.1–11.5 resolved. `docs/project_update.md` gains a current-status
+  section.
+
+### Found, not fixed (filed in `TODO.md`)
+
+- P1.5: galaxy shot noise enters σ_× twice now that δ_gal is a count field
+  (fixed the same day, entry above).
+- P1.6: the analytic Kaiser step also multiplies the Poisson noise
+  (×1.111).
+- P1.7: the photo-z kernel is evaluated at bin centres.
+
+All three are negligible at σ_z = 0.256 and matter for small-σ_z sweeps.
+
 <!-- ─── Figures numbered by pipeline position, 2026-09-01 ───────────────── -->
 
 ### Changed

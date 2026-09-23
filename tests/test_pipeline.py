@@ -260,6 +260,63 @@ def test_sigma_z_override_changes_the_budget(workspace) -> None:
     assert budget["radial_smearing_Mpc"] == pytest.approx(157.5, rel=1e-2)
 
 
+def test_sigma_z_sweep_writes_one_row_per_value(workspace, tmp_path) -> None:
+    """``--sweep-sigma-z`` writes a row per value; SNR falls as σ_z grows."""
+    sweep = str(tmp_path / "sweep.json")
+    values = ["0", "0.02", "0.059"]
+    assert run_pipeline.main(
+        base_args(workspace, "--analysis", "force", "--plots", "none",
+                  "--sweep-sigma-z", *values, "--sweep-output", sweep)
+    ) == 0
+
+    with open(sweep) as f:
+        rows = json.load(f)["rows"]
+
+    assert [row["sigma_z"] for row in rows] == pytest.approx([0.0, 0.02, 0.059])
+    # sigma_z = 0 is spectroscopic: no smearing, kernel exactly 1.
+    assert rows[0]["radial_smearing_Mpc"] == 0.0
+    assert rows[0]["photoz_kernel_max_usable"] == pytest.approx(1.0)
+    snr = [row["combined_total_snr"] for row in rows]
+    assert snr[0] >= snr[1] >= snr[2]
+
+
+def test_sigma_z_sweep_leaves_the_main_summary_alone(workspace, tmp_path) -> None:
+    """The main run's budget still uses the stored σ_z, not a swept value."""
+    assert run_pipeline.main(
+        base_args(workspace, "--analysis", "force", "--plots", "none",
+                  "--sweep-sigma-z", "0.3",
+                  "--sweep-output", str(tmp_path / "sweep.json"))
+    ) == 0
+
+    with open(workspace["summary"]) as f:
+        budget = json.load(f)["uncertainty_budget"]
+    assert budget["photoz_uncertainty_sigma_z"] != pytest.approx(0.3)
+
+
+def test_count_field_subtracts_the_galaxy_shot_noise(workspace) -> None:
+    """A stored ``galaxy_weighting = "number"`` turns on the P1.5 correction."""
+    with h5py.File(workspace["data"], "a") as f:
+        f.attrs["galaxy_weighting"] = "number"
+    assert run_pipeline.main(
+        base_args(workspace, "--analysis", "force", "--plots", "none")
+    ) == 0
+    with open(workspace["summary"]) as f:
+        assert json.load(f)["uncertainty_budget"]["galaxy_shot_noise_subtracted"] is True
+
+
+@pytest.mark.parametrize("weighting", [None, "lightcone_sfr", "luminosity"])
+def test_other_galaxy_fields_keep_the_historical_budget(workspace, weighting) -> None:
+    """Older files (no attribute) and non-count fields are left unchanged."""
+    if weighting is not None:
+        with h5py.File(workspace["data"], "a") as f:
+            f.attrs["galaxy_weighting"] = weighting
+    assert run_pipeline.main(
+        base_args(workspace, "--analysis", "force", "--plots", "none")
+    ) == 0
+    with open(workspace["summary"]) as f:
+        assert json.load(f)["uncertainty_budget"]["galaxy_shot_noise_subtracted"] is False
+
+
 def test_wedge_buffer_override_shrinks_the_usable_region(workspace) -> None:
     """A larger ``--wedge-buffer`` leaves strictly fewer usable modes."""
     assert run_pipeline.main(

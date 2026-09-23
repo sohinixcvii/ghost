@@ -65,7 +65,9 @@ python run_pipeline.py                   # everything; simulation runs only if t
 python run_pipeline.py --sim force       # re-run the 21cmFAST simulation first
 python run_pipeline.py --analysis force  # recompute the power spectra from stored fields
 python run_pipeline.py --plots power snr # only the k-space figures
-python run_pipeline.py --sigma-z 0.05    # sweep a survey parameter without re-simulating
+python run_pipeline.py --sigma-z 0.05    # change a survey parameter without re-simulating
+python run_pipeline.py --analysis skip --plots none --sweep-sigma-z 0 0.01 0.02 0.05 0.256
+                                         # one budget per sigma_z -> outputs/sigma_z_sweep.json
 python run_pipeline.py --estimator lightcone   # per-sub-band spectra (TODO.md P0)
 bash submit_job.sh --sim force           # same, with timing + email notification
 ```
@@ -152,7 +154,9 @@ attribute of the stored HDF5:
 |--------|----------------|---------|
 | `--noise-model {scaling,physical}` | `scaling` | 21 cm thermal noise. `physical` uses Parsons (2017) Eq. 12 / La Plante Eq. 11, resolved in $k_\perp$ through the HERA baseline distribution — ~10³ larger than the default flat estimate, and infinite where no baseline samples the mode |
 | `--mode-weighted` | off | Apply La Plante Eq. 19's $\sqrt{N_\mathrm{patch}\,dN}$ weighting when summing bins, using the estimator's own `mode_counts`. Raises the total SNR ~10× |
-| `--sigma-z σ` | `0.45` | absolute photo-$z$ uncertainty, **not** $\sigma_z/(1+z)$ — the Euclid requirement at $z = 7$ |
+| `--sigma-z σ` | `0.256` | absolute photo-$z$ uncertainty, **not** $\sigma_z/(1+z)$ — $0.032\,(1+z)$ at $z = 7$ (Allen et al. 2026) |
+| `--sweep-sigma-z σ …` | off | after the main run, re-run the budget once per value on the cached spectra; writes σ_r, the largest usable photo-$z$ kernel and per-band/combined SNR per row |
+| `--sweep-output PATH` | `outputs/sigma_z_sweep.json` | where `--sweep-sigma-z` writes |
 | `--wedge-buffer k` | `0.0677` Mpc⁻¹ | foreground-wedge margin — $0.1\ h\ \mathrm{Mpc}^{-1}$, Pober et al. (2014) "moderate" |
 | `--integration-time s` | `3.6e6` (1000 h) | HERA integration time |
 | `--bandwidth Hz` | `8e6` (8 MHz) | per-band bandwidth |
@@ -432,7 +436,8 @@ itself — is still open**; see [`TODO.md`](TODO.md).
 | [`docs/Galaxy_bias_formalism.md`](docs/Galaxy_bias_formalism.md) | Methodology for the effective linear galaxy bias from a 21cmFAST halo catalogue under a Euclid $M_\mathrm{UV}$ cut |
 | [`docs/halo_catalogue_reference.md`](docs/halo_catalogue_reference.md) | Field-by-field reference for the v4 halo catalogue, verified against py21cmfast v4.x |
 | [`docs/Low_SFR_fix.md`](docs/Low_SFR_fix.md) | Diagnosis of the ~7.5 dex SFR offset in the main-sequence plot (the M☉ s⁻¹ unit bug) |
-| [`docs/project_update.md`](docs/project_update.md) | Latest run's simulation parameters and numerical results |
+| [`docs/project_update.md`](docs/project_update.md) | Project status; the 2026-09-23 section on top is current, the rest is the 2026-08-04 record |
+| [`docs/galaxy_power_and_snr.md`](docs/galaxy_power_and_snr.md) | **Why the SNR is ~10⁻⁴³, and validation that the galaxy power spectrum is not suppressed**. It includes a synthetic-field test of the estimator, the per-band photo-z × wedge arithmetic, and three shot-noise/kernel bookkeeping issues. The scripts are in `docs/checks/` |
 
 ## Testing
 
@@ -449,11 +454,10 @@ conda run -n 21cmfast pytest tests/ -v
 exercises is tabulated in
 [`docs/reference.md`](docs/reference.md#test-suite-coverage).
 
-> `src/FOV_to_cMpc.py` and the magnitude/SFR half of `src/conversions.py` are
-> still untested directly, though the conversion round-trips are exercised
-> indirectly through the selection and UVLF tests. The remaining first
-> candidates are the explicit identities `Muv_to_Luv` ↔ `Luv_to_Muv` and
-> `sfr_to_Luv` ↔ `Luv_to_sfr`.
+> `src/FOV_to_cMpc.py` (`tests/test_fov_to_cmpc.py`) and the magnitude/SFR
+> round trips of `src/conversions.py` (`Muv_to_Luv` ↔ `Luv_to_Muv`,
+> `sfr_to_Luv` ↔ `Luv_to_sfr`, `survey_area_from_volume` ↔ `volume_from_area`)
+> are now tested directly (`TODO.md` P2.1).
 
 ## Key references
 

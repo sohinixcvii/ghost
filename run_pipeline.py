@@ -171,6 +171,7 @@ DEFAULT_DATA = os.path.join("outputs", "lightcone_data.h5")
 DEFAULT_PRODUCTS = os.path.join("outputs", "analysis_products.h5")
 DEFAULT_FIGDIR = os.path.join("outputs", "figures")
 DEFAULT_SUMMARY = os.path.join("outputs", "pipeline_summary.json")
+DEFAULT_SWEEP = os.path.join("outputs", "sigma_z_sweep.json")
 
 SEPARATOR = "=" * 72
 
@@ -526,8 +527,18 @@ def observational_stage(
         speed_of_light_kms=data.get("SPEED_OF_LIGHT_KMS", 3e5),
         noise_model=noise_model,
         mode_weighted=mode_weighted,
+        # A count field built from the discrete catalogue carries its own
+        # Poisson noise, so 1/n_bar must not be added on top of it a second
+        # time (TODO.md P1.5).  Files written before the attribute existed
+        # used the smooth SFR-weighted field, which has no such term.
+        galaxy_shot_noise_in_field=(
+            data.get_str("galaxy_weighting", "lightcone_sfr") == "number"
+        ),
     )
 
+    if budget.galaxy_shot_noise_subtracted:
+        log("  Galaxy shot noise   : count field — 1/n̄ subtracted before "
+            "damping, added once in σ_gal", quiet)
     log(f"  T_sys at {budget.observed_frequency_hz / 1e6:.2f} MHz "
         f": {budget.system_temperature_mK / 1e3:.1f} K", quiet)
     log(f"  Photo-z smearing    : σ_z = {budget.photoz_uncertainty:g}  →  "
@@ -664,6 +675,98 @@ def subband_observational_stage(
         f"(quadrature over {len(band_totals)} bands)", quiet)
 
     return band_budgets[representative], band_budgets, combined
+
+
+def sigma_z_sweep(
+    data: SimulationData,
+    spectra,
+    subbands,
+    sigma_z_values: Sequence[float],
+    wedge_buffer: Optional[float] = None,
+    integration_time: Optional[float] = None,
+    bandwidth: Optional[float] = None,
+    noise_model: str = "scaling",
+    mode_weighted: bool = False,
+    mean_galaxy_density: Optional[float] = None,
+    quiet: bool = False,
+) -> List[Dict[str, Any]]:
+    """
+    Re-run the uncertainty budget once per photo-z uncertainty (`TODO.md` P2.3).
+
+    Only the budget is recomputed: the spectra come from the cache, so a
+    sweep costs seconds and never touches the simulation.  Every other
+    budget setting is held at whatever the main run used.
+
+    Parameters
+    ----------
+    data : SimulationData
+        Loaded simulation, for the survey and instrument metadata.
+    spectra : PowerSpectra
+        Spectra for the coeval estimator; ignored when ``subbands`` is given.
+    subbands : SubbandPowerSpectra or None
+        Per-band spectra for the lightcone estimator.
+    sigma_z_values : sequence of float
+        Absolute photo-z uncertainties to evaluate (**not** σ_z/(1+z)).
+    wedge_buffer, integration_time, bandwidth, noise_model, mode_weighted, mean_galaxy_density
+        Passed through unchanged, as in the main run.
+    quiet : bool, optional
+        Suppress the per-row log line.
+
+    Returns
+    -------
+    list of dict
+        One row per σ_z: the value, its fractional form at ``z_obs``, the
+        representative band's σ_r, largest photo-z kernel among usable
+        bins, and total SNR, plus the per-band and combined SNR when
+        sub-banded.
+    """
+    z_obs = float(data.z_obs)
+    rows: List[Dict[str, Any]] = []
+    for sigma_z in sigma_z_values:
+        sigma_z = float(sigma_z)
+        if subbands is not None:
+            budget, band_budgets, combined = subband_observational_stage(
+                data, subbands,
+                photoz_uncertainty=sigma_z,
+                wedge_buffer=wedge_buffer,
+                integration_time=integration_time,
+                noise_model=noise_model,
+                mode_weighted=mode_weighted,
+                mean_galaxy_density=mean_galaxy_density,
+                quiet=True,
+            )
+        else:
+            budget = observational_stage(
+                data, spectra,
+                photoz_uncertainty=sigma_z,
+                wedge_buffer=wedge_buffer,
+                integration_time=integration_time,
+                bandwidth=bandwidth,
+                noise_model=noise_model,
+                mode_weighted=mode_weighted,
+                mean_galaxy_density=mean_galaxy_density,
+                quiet=True,
+            )
+            band_budgets, combined = None, float(budget.total_snr)
+
+        kernel = np.broadcast_to(budget.photoz_kernel, budget.outside_wedge.shape)
+        usable = kernel[budget.outside_wedge]
+        row = {
+            "sigma_z": sigma_z,
+            "sigma_z_over_1pz": sigma_z / (1.0 + z_obs),
+            "radial_smearing_Mpc": float(budget.radial_smearing),
+            "photoz_kernel_max_usable": float(usable.max()) if usable.size else 0.0,
+            "total_snr_sigma": float(budget.total_snr),
+            "combined_total_snr": float(combined),
+        }
+        if band_budgets is not None:
+            row["total_snr_per_band"] = [float(b.total_snr) for b in band_budgets]
+        rows.append(row)
+        log(f"  σ_z = {sigma_z:<7g} (σ_z/(1+z) = {row['sigma_z_over_1pz']:.4f})  "
+            f"σ_r = {row['radial_smearing_Mpc']:7.2f} Mpc  "
+            f"W_max = {row['photoz_kernel_max_usable']:.3g}  "
+            f"SNR = {row['combined_total_snr']:.3g} σ", quiet)
+    return rows
 
 
 def bias_stage(
@@ -1299,6 +1402,17 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
              "et al. 2026, A&A 711, A25 Sect. 3 / Fig. 4)",
     )
     budget_group.add_argument(
+        "--sweep-sigma-z", type=float, nargs="+", default=None,
+        metavar="SIGMA_Z",
+        help="after the main run, re-run the uncertainty budget once per "
+             "absolute sigma_z given (cached spectra, no re-simulation) and "
+             "write one row per value to --sweep-output",
+    )
+    budget_group.add_argument(
+        "--sweep-output", default=DEFAULT_SWEEP, metavar="PATH",
+        help=f"JSON file for --sweep-sigma-z (default: {DEFAULT_SWEEP})",
+    )
+    budget_group.add_argument(
         "--wedge-buffer", type=float, default=None, metavar="MPC-1",
         help="foreground-wedge margin [Mpc^-1] (stored default: 0.0677 "
              "= 0.1 h/Mpc, Pober et al. 2014 'moderate')",
@@ -1406,6 +1520,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         defaults = {
             "data": DEFAULT_DATA, "products": DEFAULT_PRODUCTS,
             "figdir": DEFAULT_FIGDIR, "summary": DEFAULT_SUMMARY,
+            "sweep_output": DEFAULT_SWEEP,
         }
         for name, default in defaults.items():
             if getattr(args, name) == default:
@@ -1546,6 +1661,32 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             )
         save_uncertainty_budget(args.products, budget)
         log(f"  Uncertainty budget cached → {args.products}", quiet)
+
+        if args.sweep_sigma_z:
+            log(f"\n  σ_z sweep over {len(args.sweep_sigma_z)} values "
+                f"(budget only, cached spectra):", quiet)
+            sweep_rows = sigma_z_sweep(
+                data, spectra, subbands,
+                sigma_z_values=args.sweep_sigma_z,
+                wedge_buffer=args.wedge_buffer,
+                integration_time=args.integration_time,
+                bandwidth=args.bandwidth,
+                noise_model=args.noise_model,
+                mode_weighted=args.mode_weighted,
+                mean_galaxy_density=nbar_override,
+                quiet=quiet,
+            )
+            write_summary(
+                {
+                    "data_file": os.path.abspath(args.data),
+                    "estimator": estimator,
+                    "noise_model": args.noise_model,
+                    "mode_weighted": bool(args.mode_weighted),
+                    "rows": sweep_rows,
+                },
+                args.sweep_output,
+            )
+            log(f"  Sweep written → {args.sweep_output}", quiet)
 
         selection, bias = (None, None)
         if needs_catalog:

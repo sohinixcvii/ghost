@@ -1,7 +1,37 @@
 # 21cm × Galaxy Cross-Correlation — Project Status Update
 
-**Date:** 2026-08-04
+**Date:** 2026-08-04, with a 2026-09-23 status section below
 **Supersedes:** the 2026-06-15 update (see §11 for what changed and why)
+
+---
+
+## Status as of 2026-09-23 — read this first
+
+Everything below this section describes the **2026-08-04** smoke-test state
+and is kept as a record. The current state:
+
+- **The first production lightcone has run** (2026-09-01, run
+  `20260901_155921`). It covers z = 6.5–7.5 with a 486.33 Mpc box, 256² × 186
+  cells and the lightcone estimator in three 8 MHz sub-bands. It holds 360 M
+  halos, 21 121 of them Euclid-selected, with b_g = 6.28 and ⟨x_HI⟩ = 0.156.
+  Numbers: `docs/HPC.md` §10.1.
+- **Forecast: SNR ≈ 10⁻⁴³, no detection.** The foreground wedge removes
+  k_∥ < 0.157 Mpc⁻¹, and σ_z = 0.256 photo-z smearing (σ_r ≈ 90 Mpc) damps
+  everything above that by W ≤ e^−100. That is physics, not a bug; it needs
+  σ_z ≲ 0.02 or a different strategy. That choice is open: `TODO.md` P0.
+- **The galaxy power spectrum was checked and is not suppressed.** A
+  synthetic field with known power passes through the pipeline estimator
+  within ~5 %. The measured P_gal sits *above* the b = 6.28 linear prediction,
+  which is an open physics question (`TODO.md` P1.8). Details:
+  `docs/galaxy_power_and_snr.md`.
+- **Done since 2026-08-04:** the lightcone estimator (P0.1–P0.5), mode
+  weighting and the physical HERA noise model, the galaxy field built from
+  the selected sample with n̄ from the catalogue, the line-of-sight geometry
+  fixes, figure numbering, a σ_z sweep driver (`--sweep-sigma-z`), and
+  `FOV_to_cMpc` tests.
+- **Open physics:** survey strategy (P0), 21cmFAST's own RSD (P1.3),
+  per-slice normalisation (P1.4), the bias excess (P1.8), the coeval galaxy
+  snapshot (P1.9), a 1 Gpc box (P3), and modelling extensions (P4).
 
 ---
 

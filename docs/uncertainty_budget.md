@@ -403,7 +403,7 @@ the cached spectra.
 | `P_galaxy_observed` | (n_perp, n_par) | $P_\mathrm{gal} W^2$ |
 | `outside_wedge` | (n_perp, n_par) | wedge mask, stored `uint8`, restored `bool` |
 | `sigma_21cm` | (n_perp, n_par) | $|P_{21}| + P_{N,21}$ |
-| `sigma_galaxy` | (n_perp, n_par) | $|P_\mathrm{gal}^\mathrm{obs}| + P_{N,\mathrm{gal}}$ |
+| `sigma_galaxy` | (n_perp, n_par) | $|P_\mathrm{gal}^\mathrm{obs}| + P_{N,\mathrm{gal}}$; for a count field (`galaxy_weighting = "number"`) $P_\mathrm{gal}^\mathrm{obs} = \max(P_\mathrm{gal} - 1/\bar n, 0)\,W^2$, so the shot noise enters once (`TODO.md` P1.5) |
 | `cosmic_variance_term` | (n_perp, n_par) | $\tfrac12 (P_\times^\mathrm{obs})^2$ |
 | `noise_coupling_term` | (n_perp, n_par) | $\tfrac12\sigma_{21}\sigma_\mathrm{gal}$ |
 | `sigma_cross` | (n_perp, n_par) | $\sigma_\times$ |

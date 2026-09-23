@@ -1776,7 +1776,10 @@ class UncertaintyBudget:
     P_cross_observed : ndarray
         ``P_cross × W`` — one factor, only the galaxy side is smeared.
     P_galaxy_observed : ndarray
-        ``P_gal × W²`` — both fields in the pair are smeared.
+        ``P_gal × W²`` — both fields in the pair are smeared.  With
+        ``galaxy_shot_noise_subtracted`` it is the damped *clustering* only,
+        ``max(P_gal − 1/n̄, 0) × W²``; the shot noise is added back, once, as
+        ``P_N,gal`` in the variance.
     horizon_slope, fov_slope : float
         Wedge slopes; the **horizon** slope defines the mask, the FoV slope is
         drawn on figures only.
@@ -1797,6 +1800,9 @@ class UncertaintyBudget:
         ``'scaling'`` or ``'physical'``.
     mode_weighted : bool
         Whether the La Plante Eq. 19 mode weighting was applied.
+    galaxy_shot_noise_subtracted : bool
+        Whether ``1/n̄`` was removed from the measured galaxy power before
+        damping (`TODO.md` P1.5).
     snr : SNRResult
         Per-mode maps, variance terms, and the total significance.
 
@@ -1831,6 +1837,7 @@ class UncertaintyBudget:
     mean_galaxy_density: float
     noise_model: str = "scaling"
     mode_weighted: bool = False
+    galaxy_shot_noise_subtracted: bool = False
 
     snr: SNRResult = None            # type: ignore[assignment]
 
@@ -1896,6 +1903,7 @@ class UncertaintyBudget:
             "mean_galaxy_density": float(self.mean_galaxy_density),
             "noise_model": self.noise_model,
             "mode_weighted": bool(self.mode_weighted),
+            "galaxy_shot_noise_subtracted": bool(self.galaxy_shot_noise_subtracted),
             # k_perp-resolved under noise_model="physical"; reduced to its
             # finite range so the summary stays scalar and JSON-serialisable.
             "P_noise_21cm": (
@@ -1936,6 +1944,7 @@ def compute_uncertainty_budget(
     noise_model: str = "scaling",
     mode_weighted: bool = False,
     n_patch: int = 1,
+    galaxy_shot_noise_in_field: bool = False,
 ) -> UncertaintyBudget:
     """
     Run the full uncertainty-budget chain on a set of power spectra.
@@ -1993,6 +2002,17 @@ def compute_uncertainty_budget(
         which preserves the pre-existing unweighted total.
     n_patch : int, optional
         Independent survey patches, ``N_patch`` in Eq. 19.
+    galaxy_shot_noise_in_field : bool, optional
+        Set when the measured ``P_galaxy_auto`` already contains the Poisson
+        shot noise ``1/n̄``, i.e. the galaxy field is a count field built from
+        a discrete catalogue (``galaxy_weighting="number"``).  The shot noise
+        is then subtracted before damping, so that
+        ``σ_gal = max(P_gal − 1/n̄, 0) W² + 1/n̄``: smearing damps the
+        clustering, not the Poisson noise, and ``1/n̄`` enters once rather
+        than twice (`TODO.md` P1.5).  Negative differences, where a sparse
+        bin fluctuates below the shot floor, are clipped to zero.  Default
+        ``False``, which is correct for the smooth SFR-weighted lightcone
+        field and reproduces every earlier number.
 
     Returns
     -------
@@ -2032,7 +2052,13 @@ def compute_uncertainty_budget(
     )
     kernel = photoz_damping_kernel(spectra.k_parallel, radial_smearing)
     p_cross_observed = spectra.P_cross * kernel
-    p_galaxy_observed = spectra.P_galaxy_auto * kernel ** 2
+    p_noise_galaxy = 1.0 / mean_galaxy_density
+    p_galaxy = spectra.P_galaxy_auto
+    if galaxy_shot_noise_in_field:
+        # The field's own Poisson noise is white and is not smeared; only
+        # the clustering is.  cross_power_snr adds p_noise_galaxy back once.
+        p_galaxy = np.clip(p_galaxy - p_noise_galaxy, 0.0, None)
+    p_galaxy_observed = p_galaxy * kernel ** 2
 
     # ── Foreground wedge: horizon slope masks, FoV slope is for figures ───
     horizon_slope = horizon_wedge_slope(z_obs, **cosmology)
@@ -2067,7 +2093,6 @@ def compute_uncertainty_budget(
             bandwidth=bandwidth,
             f_21_hz=f_21_hz,
         )
-    p_noise_galaxy = 1.0 / mean_galaxy_density
 
     # ── Variance and SNR ──────────────────────────────────────────────────
     snr = cross_power_snr(
@@ -2101,6 +2126,7 @@ def compute_uncertainty_budget(
         mean_galaxy_density=float(mean_galaxy_density),
         noise_model=noise_model,
         mode_weighted=bool(mode_weighted),
+        galaxy_shot_noise_subtracted=bool(galaxy_shot_noise_in_field),
         snr=snr,
     )
 

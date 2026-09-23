@@ -4,29 +4,49 @@ Outstanding work for the 21 cm × Euclid galaxy cross-correlation pipeline,
 priority-ordered. Each item states the problem, where it lives, and how to
 verify the fix.
 
-**Last updated:** 2026-08-25
+**Last updated:** 2026-09-23
 
 > **Context:** the pipeline plumbing (`run_pipeline.py`, `src/analysis.py`,
-> `src/figures.py`, `src/dataio.py`, `tests/`) is complete and tested. What
-> remains is science. See `CHANGELOG.md` for what has already been fixed and
-> `docs/project_update.md` for the current numbers.
+> `src/figures.py`, `src/dataio.py`, `tests/`) is complete and tested (390
+> tests). The first production lightcone ran on 2026-09-01 (run
+> `20260901_155921`). What remains is science. See `CHANGELOG.md` for what
+> has already been fixed, `docs/HPC.md` §10 for the current numbers, and
+> `docs/galaxy_power_and_snr.md` for why the SNR is ~10⁻⁴³.
 
 ---
 
-## P0 — Make the estimator lightcone-ready, then widen Δz
+## P0 — Survey strategy: photo-z and the wedge leave no usable modes (open, a physics decision)
+
+The production forecast is **SNR ≈ 10⁻⁴³** (combined over three sub-bands:
+2.4 × 10⁻³⁸). This is not a bug. The foreground wedge removes every k_∥ below
+0.157 Mpc⁻¹, and at σ_z = 0.256 (σ_r ≈ 90 Mpc) the photo-z kernel there is
+W = e^−100. The per-band SNR is that one number times an O(1) factor.
+Getting W = 0.5 in the first usable bin needs σ_z ≤ 0.021
+(σ_z/(1+z) ≤ 0.0027). Full derivation: `docs/galaxy_power_and_snr.md` §3.
+
+Options, **for the user to decide**: a spectroscopic or narrow-band sample,
+the angular / 2D cross-correlation, working inside the wedge after foreground
+removal (`src/foregrounds.py`), or longer sub-bands to lower Δk_∥. First
+step, which costs seconds on the cached spectra:
+`run_pipeline.py --sim skip --analysis skip --plots none --noise-model
+physical --mode-weighted --sweep-sigma-z 0 0.005 0.01 0.02 0.03 0.05 0.1 0.256`.
+
+---
+
+## P0 (done) — Make the estimator lightcone-ready, then widen Δz
 
 > **P0.1–P0.4 are implemented (2026-08-25), behind a toggle.**
 > `ESTIMATOR = "coeval"` (the default) is the historical formalism and
 > reproduces every earlier number exactly; `ESTIMATOR = "lightcone"` applies
 > all four fixes. Set it in `run_simulation.py`'s configuration block, or per
-> analysis run with `run_pipeline.py --estimator lightcone`. **P0.5 — actually
-> widening Δz — is still open**, and is now the only thing standing between
-> this pipeline and a production lightcone.
+> analysis run with `run_pipeline.py --estimator lightcone`. **P0.5 was done
+> on 2026-09-01**: z = 6.5–7.5 with `ESTIMATOR = "lightcone"` (see P0.5). The
+> text below is kept as the record of why each change was made.
 
-**Current state: `run_simulation.py` runs a deliberately narrow smoke-test
-slab, z = 6.995 → 7.005 (Δz = 0.01).** A production range was briefly set to
-z = 6.5 → 7.5 and then **reverted on purpose**, because widening Δz without
-the work below produces power spectra that cannot be trusted.
+**Historical state (until 2026-09-01): `run_simulation.py` ran a deliberately
+narrow smoke-test slab, z = 6.995 → 7.005 (Δz = 0.01).** A production range was
+briefly set to z = 6.5 → 7.5 and then **reverted on purpose**, because widening
+Δz without the work below produces power spectra that cannot be trusted.
 
 The power-spectrum estimator in `src/analysis.py` was inherited from the
 **coeval** notebook and assumes the box is statistically homogeneous along the
@@ -36,14 +56,12 @@ match. At Δz = 1.0 it breaks in the four ways below, each measured against
 Planck18 for z = 6.5 → 7.5 with N_z = 175.
 
 **P0.1–P0.4 are done** (2026-08-25); each subsection below records what was
-implemented and how to verify it. They were the prerequisites for P0.5, which
-remains.
+implemented and how to verify it. They were the prerequisites for P0.5,
+which is also done.
 
 > **What follows.** Each P0 subsection keeps its original problem statement —
 > that is the record of *why* the change was made — followed by an
-> "Implemented" note at the top saying what was actually done. The remaining
-> work is P0.5: flip `ESTIMATOR` and the redshift range, and re-run with
-> `--sim force` (P0.1 changes what is written to disk).
+> "Implemented" note at the top saying what was actually done.
 
 ### These issues are already live in notebook 3
 
@@ -59,7 +77,7 @@ switched to the shared implementation rather than fixed in parallel — the
 shared one now takes `mean_subtraction`, `taper` and the sub-band split as
 arguments, so the notebook only needs to call it.
 
-### Caveat on the current slab
+### Caveat on the old smoke-test slab (historical)
 
 Even at Δz = 0.01 the smoke-test geometry limits what the spectra mean: N_z =
 100 slices are interpolated from only 5 node redshifts across 3.5 Mpc, so LOS
@@ -217,7 +235,14 @@ and mirrors what real HERA analyses do.
 - **Verify:** total SNR should become a quadrature sum over bands, each with a
   well-defined effective redshift.
 
-### P0.5 Widen Δz to a true lightcone — **now unblocked**
+### P0.5 Widen Δz to a true lightcone — ✅ done (2026-09-01)
+
+> **Implemented.** Run `20260901_155921` (andromeda1, commit `3955fb9`):
+> z = 6.5–7.5, `ESTIMATOR = "lightcone"`, `HII_DIM = 256`, `BOX_LEN` =
+> 486.33 Mpc, N_z = 186, L_los = 353.35 Mpc, 10 nodes, three 8 MHz sub-bands
+> (z_eff = 6.65, 6.98, 7.32). The `INT_MAX` overflow was avoided by raising
+> `SAMPLER_MIN_MASS` to 2 × 10⁸ M☉ (int32 headroom 0.60, 360 M halos). The run
+> took 14 min with a 44 GB peak. The original plan follows.
 
 P0.1–P0.4 are in place, so this is the remaining step. Switch
 `run_simulation.py` to the production range **and** to the lightcone
@@ -262,7 +287,11 @@ workstation.
 
 ## P1 — Known analysis gaps
 
-### P1.1 Mode counts are computed but never used in the SNR
+### P1.1 Mode counts are computed but never used in the SNR — ✅ done (2026-08-21)
+
+> **Implemented** as `--mode-weighted` (La Plante Eq. 19,
+> `cross_power_snr(mode_counts=...)`). It is off by default so historical
+> numbers reproduce; the production run used it.
 
 `compute_cylindrical_cross_power` bins `mode_counts`, `dataio` caches it in
 `analysis_products.h5` — and it is only ever consumed as an "empty bins"
@@ -276,7 +305,12 @@ overestimated and the total SNR is biased **low**.
 - **Note:** inherited faithfully from `notebooks/analysis.ipynb` — not a
   regression, but now fixable in one place.
 
-### P1.2 Thermal noise is a scaling estimate
+### P1.2 Thermal noise is a scaling estimate — ✅ done (2026-08-21)
+
+> **Implemented** as `--noise-model physical`
+> (`hera_thermal_noise_power_physical`, Parsons 2017 Eq. 12 / La Plante
+> Eq. 11, with the HERA baseline distribution). The default is still
+> `scaling`; the production run used `physical`.
 
 `src.analysis.hera_thermal_noise_power` uses
 `T_sys² / (t_int Δν)` with `T_sys = 100 K + 60 K (300 MHz/ν)^2.55`.
@@ -290,7 +324,7 @@ needs moving into `src/` rather than writing from scratch.
 - **Publication-grade alternative:**
   [21cmSense](https://github.com/rasg-affiliates/21cmSense)
 
-### P1.4 Per-slice normalisation, not just per-slice mean subtraction
+### P1.4 Per-slice normalisation, not just per-slice mean subtraction (open — physics decision)
 
 P0.2 removes the evolving *mean*; it does not remove the evolving *gain*.
 Since δT_b = T_0(z)[1 + δ(x)], the redshift evolution multiplies the
@@ -304,7 +338,7 @@ and so is a deliberate, separate decision.
 - **Verify:** on a synthetic box with an imposed T_0(z) ramp, the recovered
   P_21 should match the un-ramped one to within sample variance
 
-### P1.3 `apply_rsds=False`
+### P1.3 `apply_rsds=False` (open — physics decision)
 
 `run_simulation.py:230` disables 21cmFAST's own redshift-space distortions;
 Kaiser RSD is applied analytically afterwards in §5 using β = f/b_g. Enabling
@@ -314,11 +348,66 @@ the β approximation entirely.
 - **Caveat:** the analytic Kaiser step would then have to be removed, not
   merely skipped, or RSDs would be applied twice.
 
+### P1.5 Galaxy shot noise is counted twice in σ_× (found 2026-09-23) — ✅ fixed (2026-09-23)
+
+> **Fixed:** `compute_uncertainty_budget(..., galaxy_shot_noise_in_field=True)`
+> subtracts 1/n̄ from the measured P_gal before damping, clipping at zero, so
+> σ_gal = max(P_gal − 1/n̄, 0) W² + 1/n̄. `run_pipeline.py` turns it on when
+> the stored `galaxy_weighting` is `"number"`. Older files and the
+> SFR-weighted or luminosity-weighted fields are unchanged. The summary
+> records `galaxy_shot_noise_subtracted`. There are seven tests. The
+> luminosity-weighted field's shot noise is ⟨L²⟩/(n̄⟨L⟩²), not 1/n̄, so it
+> needs its own term and is left as it was.
+
+`cross_power_snr` uses σ_gal = |P_gal W²| + 1/n̄. Since the galaxy field
+became a Poisson-sampled count field (`GALAXY_WEIGHTING = "number"`,
+2026-09-01), the measured P_gal already contains ~1/n̄, so at W → 1 the shot
+noise enters twice. That is negligible at σ_z = 0.256, but up to 2× on σ_gal
+at small σ_z, which is exactly the regime the σ_z sweep explores.
+
+- **Fix:** σ_gal = (P_gal − 1/n̄) W² + 1/n̄, applied in
+  `compute_uncertainty_budget`, which is where W is known.
+- **Detail:** `docs/galaxy_power_and_snr.md` §4.1
+
+### P1.6 The Kaiser factor is applied to the Poisson noise (found 2026-09-23)
+
+`run_simulation.py` §5 multiplies the stored count-based `galaxy_overdensity`
+by (1 + βμ²), which also multiplies its shot noise, by 1.111 on average
+(~6 050 vs 1/n̄ = 5 446 Mpc³). It needs `--sim force` to change, and it
+interacts with P1.3.
+`docs/galaxy_power_and_snr.md` §4.2.
+
+### P1.7 Photo-z kernel evaluated at bin centres (found 2026-09-23)
+
+`photoz_damping_kernel` takes W at the log bin centre. Where W varies steeply
+across a bin, averaging it over the bin's modes differs, by ~30× in the
+current first usable bin. That doesn't matter at 10⁻⁴³, but it matters in the
+sweep's transition region. `docs/galaxy_power_and_snr.md` §4.3.
+
+### P1.8 Measured galaxy clustering exceeds the Sheth-Tormen b_g (open — physics)
+
+After shot-noise subtraction, P_gal is 2–7× the b = 6.28 expectation, and the
+ratio rises with k. The estimator was validated on a synthetic field, so this
+is real clustering, not a code error. Measure b(k) directly with
+`docs/checks/measure_galaxy_bias.py` on the cluster, then decide. This is the
+P4 "measure bias from the field" item. `docs/galaxy_power_and_snr.md` §2.
+
+### P1.9 The galaxy field is a coeval snapshot (open — physics)
+
+δ_gal comes from the perturbed catalogue at z_obs and does not evolve along
+the line of sight, while the 21 cm lightcone does. A consistent treatment
+needs per-node catalogues interpolated onto the lightcone (`docs/HPC.md`
+§11.15).
+
 ---
 
 ## P2 — Coverage and infrastructure
 
-### P2.1 `src/conversions.py` and `src/FOV_to_cMpc.py` are untested
+### P2.1 `src/conversions.py` and `src/FOV_to_cMpc.py` are untested — ✅ done
+
+> **Done.** `tests/test_conversions.py` (26 tests, including the round
+> trips) and `tests/test_fov_to_cmpc.py` (7 tests, 2026-09-23: closed-form
+> shell volume, linearity in area, solid angle, transverse size, CLI).
 
 The project convention (`CLAUDE.md`) is a test per function. These two modules
 predate `tests/` and are only exercised indirectly. The round-trip identities
@@ -340,7 +429,15 @@ and `W_photoz` against `src/analysis.py`.
 
 Extracting it into `src/` would fix P1.2 at the same time.
 
-### P2.3 No parameter-sweep driver
+### P2.3 No parameter-sweep driver — ✅ σ_z done (2026-09-23)
+
+> **Implemented for σ_z:** `run_pipeline.py --sweep-sigma-z V [V ...]`
+> re-runs only the uncertainty budget on the cached spectra and writes one
+> row per value (σ_r, the largest usable photo-z kernel, per-band and
+> combined SNR) to `--sweep-output` (default `outputs/sigma_z_sweep.json`).
+> **Still open:** sweeps over the magnitude limits (these change n̄ and the
+> galaxy field, so they need the catalogue path), the wedge buffer and the
+> integration time.
 
 `notebooks/analysis.ipynb` calls for sweeps over σ_z and the magnitude limits
 to optimise survey design. The hooks exist (`--m-uv-bright`, and cached
@@ -354,6 +451,11 @@ spectra make re-analysis ~1.6 s) but nothing loops over them.
 ## P3 — Deferred (compute-bound, needs an HPC allocation)
 
 ### P3.1 1 Gpc box
+
+> **Update 2026-09-01:** the 512 Mpc-class intermediate suggested below has
+> been run: 486.33 Mpc, `HII_DIM = 256`, 360 M halos, a 12.1 GB catalogue, 44 GB
+> peak memory, 14 min on 128 threads. The table below still describes the old
+> 256 Mpc box.
 
 Davies et al. (2025) use a 1 Gpc box at the same 2 Mpc cell. The current
 256 Mpc box is why the UVLF bright end is noisy and why only ~49 k halos
@@ -413,3 +515,11 @@ Kept for context; see `CHANGELOG.md` for detail.
 - ✅ κ_UV and AB zero point unified via `src/conversions.py`
 - ✅ González+10 M★–M_UV relation re-enabled
 - ✅ `docs/project_update.md` rewritten with corrected diagnosis
+- ✅ Lightcone estimator (P0.1–P0.4) and first production lightcone (P0.5, 2026-09-01)
+- ✅ Mode weighting and physical HERA noise (P1.1, P1.2)
+- ✅ Galaxy field built from the Euclid-selected sample; n̄ from the catalogue;
+  galaxy field over the wrong line-of-sight depth fixed (2026-09-01)
+- ✅ Figures numbered by pipeline position (`figNN_`), committed figures renamed
+- ✅ σ_z sweep driver; `FOV_to_cMpc` tests (2026-09-23)
+- ✅ Galaxy power spectrum validated against a synthetic field through the
+  pipeline estimator, and SNR ≈ 10⁻⁴³ explained (`docs/galaxy_power_and_snr.md`)

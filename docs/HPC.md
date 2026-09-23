@@ -706,6 +706,37 @@ conda run -n 21cmfast pytest tests/ -v         # 76 tests
 
 ## 10. Last recorded results
 
+### 10.1 Production run `20260901_155921` (current)
+
+From `outputs/pipeline_summary.json`, generated **2026-09-01 16:16:02**
+(`ran_simulation: true`, `recomputed_power_spectra: true`), run on andromeda1
+at commit `3955fb9` with `--estimator lightcone --noise-model physical
+--mode-weighted` (manifest: `outputs/runs/sim_20260901_155921.json`).
+
+| Quantity | Value |
+|---|---|
+| Box | 486.33 Mpc, 256² × 186 cells, `L_los` 353.35 Mpc, cell 1.900 Mpc |
+| Redshifts | 6.5 → 7.5, 10 nodes, $z_\mathrm{obs} = 7.0$ |
+| Sub-bands | 3 × 62 slices (117.8 Mpc, ~7.4 MHz), $z_\mathrm{eff}$ = 6.652 / 6.977 / 7.323 |
+| $\langle x_\mathrm{HI}\rangle$ / $\langle \delta T_b\rangle$ | 0.1561 / 2.816 mK |
+| Halos | 359,613,531 ($M \ge 2\times10^8\,M_\odot$); 21,121 in $-26 \le M_\mathrm{UV} \le -22$ |
+| `galaxy_bias` (ST, catalogue) / analytic HMF | **6.281** / 7.342; $\beta$ = 0.1588 |
+| $\bar n$ (catalogue) → $P_{N,\mathrm{gal}}$ | 1.836 × 10⁻⁴ Mpc⁻³ → 5 446 Mpc³ |
+| $\sigma_z$ → $\sigma_r$ | 0.256 → 89.97 Mpc (representative band) |
+| Modes outside wedge (buffer 0.0677) | 126 / 400 = 31.5 % |
+| $P_{N,21}$ (physical, finite bins) | 3 863 – 67 129 mK² Mpc³; infinite for unsampled $k_\perp$ |
+| Large-scale $P_\times$ | −7.39 × 10⁴ mK Mpc³ → anti-correlated ✓ |
+| **SNR per band** | 1.3 × 10⁻⁴⁹ / 1.1 × 10⁻⁴³ / 2.4 × 10⁻³⁸ |
+| **Combined SNR** | **2.4 × 10⁻³⁸ σ** — no detection |
+
+**Why the SNR is effectively zero:** the wedge excludes every $k_\parallel$
+below 0.157 Mpc⁻¹, and the photo-$z$ kernel there is
+$W = e^{-100}$. The per-band SNR is that one factor times an O(1) number.
+Full derivation, and a validation showing the galaxy power spectrum itself is
+*not* suppressed, in [`galaxy_power_and_snr.md`](galaxy_power_and_snr.md).
+
+### 10.2 Earlier smoke-test run (superseded)
+
 From `outputs/pipeline_summary.json`, generated **2026-08-04 15:54:56** against
 the HDF5 written **2026-06-15** (`ran_simulation: false`,
 `recomputed_power_spectra: false`).
@@ -757,7 +788,9 @@ Ordered by how much they affect the numbers above.
 
 ### 11.1 `L_los` is recorded as 200 Mpc; the data spans 3.5 Mpc
 
-The single most important thing to know about the current output.
+> **Resolved** (commit `ef06588`, 2026-08-28). The production run records
+> `L_los` = 353.35 Mpc for 186 slices at 1.900 Mpc, which is consistent with
+> `lc_dist_Mpc`. What follows describes the old smoke-test file.
 
 | Source | LOS extent | Implied slice spacing |
 |---|---|---|
@@ -779,6 +812,8 @@ physical.** It is not currently tracked in `TODO.md`.
 
 ### 11.2 The redshift slab is a smoke test, on purpose
 
+> **Resolved:** widened to z = 6.5–7.5 on 2026-09-01 (`TODO.md` P0.5).
+
 $\Delta z = 0.01$ gives a quasi-coeval slab, which is what the estimator
 assumes. The 3.5 Mpc extent means essentially no independent $k_\parallel$
 modes exist, and the 100 slices are interpolated from only **5** node
@@ -789,6 +824,8 @@ first.
 
 ### 11.3 Estimator issues that P0 will fix
 
+> **Resolved:** all four are implemented and used by the production run (`--estimator lightcone`).
+
 | # | Issue | Measured impact |
 |---|---|---|
 | P0.1 | `lc_redshifts` is uniform in $z$, not in comoving distance | 0.19 % cell-size spread now; **20.4 %** at $\Delta z = 1$ |
@@ -797,6 +834,8 @@ first.
 | P0.4 | PS bandwidth vs noise bandwidth | 22.28 MHz vs 8 MHz = **2.8× mismatch** at $\Delta z = 1$ |
 
 ### 11.4 `mode_counts` is computed but never used in the SNR
+
+> **Resolved:** `--mode-weighted` (2026-08-21).
 
 Binned, cached, and consumed only as an "empty bins" diagnostic. La Plante
 Eqs. 15–17 divide the per-bin variance by the number of independent modes;
@@ -807,6 +846,8 @@ does not apply the factor either, so the pipeline matching it here is
 faithful, not a porting error.
 
 ### 11.5 The thermal noise is a scaling estimate
+
+> **Resolved:** `--noise-model physical` (2026-08-21).
 
 $T_\mathrm{sys}^2/(t_\mathrm{int}\Delta\nu)$ with no baseline density
 $n(k_\perp)$ and no $X^2 Y \Omega'$ cosmological factors. The proper
@@ -1336,6 +1377,21 @@ $r(k) = P_\times/\sqrt{P_{21}P_\mathrm{gal}}$, the scale-by-scale measure that
 separates "noisy bins" from "genuinely decorrelated"; the pipeline logs its
 range every run. The observational stage now warns when `P_gal` falls below
 `P_N,gal` in more than half the populated bins, naming this section.
+
+### 11.16 Shot-noise bookkeeping after the switch to a count field
+
+Found 2026-09-23 while validating the galaxy power spectrum
+([`galaxy_power_and_snr.md`](galaxy_power_and_snr.md) §4). Now that δ_gal is
+a Poisson-sampled count field, it carries its own shot noise, which has two
+consequences:
+
+- σ_gal = |P_gal W²| + 1/n̄ counted that shot noise twice at W → 1.
+  **Fixed 2026-09-23** (`TODO.md` P1.5): count fields now use
+  max(P_gal − 1/n̄, 0) W² + 1/n̄.
+- The analytic Kaiser step multiplies it by ⟨(1+βμ²)²⟩ = 1.111
+  (`TODO.md` P1.6).
+
+Both are negligible at σ_z = 0.256 and matter for small-σ_z sweeps.
 
 ---
 

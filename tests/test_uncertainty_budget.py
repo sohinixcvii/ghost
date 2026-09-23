@@ -655,3 +655,86 @@ def test_budget_rejects_an_unknown_noise_model(notebook_spectra, tiny_sim) -> No
         analysis.compute_uncertainty_budget(
             spectra=notebook_spectra, z_obs=tiny_sim.z_obs, noise_model="21cmsense",
         )
+
+
+# ── Galaxy shot noise counted once for a count field (TODO.md P1.5) ─────────
+
+SHOT_NBAR = 1e-3               # 1/n_bar = 1000 Mpc^3
+SHOT_P_N = 1.0 / SHOT_NBAR
+
+
+def _count_field_spectra(notebook_spectra, clustering: float) -> PowerSpectra:
+    """Spectra whose galaxy auto is a flat ``clustering + 1/n_bar``, as a
+    Poisson-sampled count field would measure."""
+    p_gal = np.full_like(notebook_spectra.P_galaxy_auto, clustering + SHOT_P_N)
+    p_gal[np.isnan(notebook_spectra.P_galaxy_auto)] = np.nan
+    return PowerSpectra(
+        k_perp=notebook_spectra.k_perp,
+        k_parallel=notebook_spectra.k_parallel,
+        P_21cm_auto=notebook_spectra.P_21cm_auto,
+        P_galaxy_auto=p_gal,
+        P_cross=notebook_spectra.P_cross,
+        mode_counts=notebook_spectra.mode_counts,
+    )
+
+
+def _budget(spectra, **kwargs) -> analysis.UncertaintyBudget:
+    return analysis.compute_uncertainty_budget(
+        spectra=spectra, z_obs=NB_Z_OBS, mean_galaxy_density=SHOT_NBAR, **kwargs,
+    )
+
+
+def test_shot_noise_is_counted_once_for_a_count_field(notebook_spectra) -> None:
+    """Spectroscopic (W = 1): σ_gal = clustering + 1/n̄, not clustering + 2/n̄."""
+    spectra = _count_field_spectra(notebook_spectra, clustering=500.0)
+    budget = _budget(spectra, photoz_uncertainty=0.0, galaxy_shot_noise_in_field=True)
+
+    sigma_gal = budget.snr.sigma_galaxy
+    finite = np.isfinite(sigma_gal)
+    np.testing.assert_allclose(sigma_gal[finite], 500.0 + SHOT_P_N)
+
+
+def test_the_default_keeps_the_historical_double_count(notebook_spectra) -> None:
+    """Off by default: every earlier number reproduces bit for bit."""
+    spectra = _count_field_spectra(notebook_spectra, clustering=500.0)
+    budget = _budget(spectra, photoz_uncertainty=0.0)
+
+    finite = np.isfinite(budget.snr.sigma_galaxy)
+    np.testing.assert_allclose(budget.snr.sigma_galaxy[finite], 500.0 + 2 * SHOT_P_N)
+    assert budget.galaxy_shot_noise_subtracted is False
+    assert budget.as_dict()["galaxy_shot_noise_subtracted"] is False
+
+
+def test_photo_z_damps_the_clustering_but_not_the_shot_noise(notebook_spectra) -> None:
+    """σ_gal = (P_gal − 1/n̄) W² + 1/n̄ bin by bin."""
+    spectra = _count_field_spectra(notebook_spectra, clustering=500.0)
+    budget = _budget(spectra, photoz_uncertainty=0.059, galaxy_shot_noise_in_field=True)
+
+    expected = 500.0 * budget.photoz_kernel ** 2 + SHOT_P_N
+    finite = np.isfinite(budget.snr.sigma_galaxy)
+    np.testing.assert_allclose(
+        budget.snr.sigma_galaxy[finite],
+        np.broadcast_to(expected, finite.shape)[finite],
+    )
+    # Heavy damping leaves exactly the shot floor, never less.
+    assert np.nanmin(budget.snr.sigma_galaxy) >= SHOT_P_N * (1 - 1e-12)
+
+
+def test_bins_below_the_shot_floor_are_clipped_not_flipped(notebook_spectra) -> None:
+    """A sparse bin fluctuating below 1/n̄ contributes zero clustering."""
+    spectra = _count_field_spectra(notebook_spectra, clustering=-300.0)
+    budget = _budget(spectra, photoz_uncertainty=0.0, galaxy_shot_noise_in_field=True)
+
+    finite = np.isfinite(budget.snr.sigma_galaxy)
+    np.testing.assert_allclose(budget.snr.sigma_galaxy[finite], SHOT_P_N)
+    assert np.nanmin(budget.P_galaxy_observed) == 0.0
+    assert budget.as_dict()["galaxy_shot_noise_subtracted"] is True
+
+
+def test_subtracting_the_double_count_raises_the_snr(notebook_spectra) -> None:
+    spectra = _count_field_spectra(notebook_spectra, clustering=500.0)
+    before = _budget(spectra, photoz_uncertainty=0.0).total_snr
+    after = _budget(
+        spectra, photoz_uncertainty=0.0, galaxy_shot_noise_in_field=True,
+    ).total_snr
+    assert after > before

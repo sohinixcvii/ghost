@@ -10,7 +10,15 @@ from astropy.cosmology import Planck18
 
 from src.conversions import (
     SimulationBox,
+    Luv_to_Muv,
+    Luv_to_sfr,
+    Muv_to_Luv,
     Muv_to_mab,
+    area_deg2_to_steradians,
+    sfr_to_Luv,
+    sfr_to_Muv,
+    survey_area_from_volume,
+    volume_from_area,
     cell_mass,
     mab_to_Muv,
     mean_matter_density,
@@ -297,3 +305,47 @@ def test_fainter_apparent_magnitude_is_a_fainter_galaxy() -> None:
 def test_same_apparent_magnitude_is_brighter_intrinsically_at_higher_z() -> None:
     """At fixed m_AB, a more distant source must be intrinsically brighter."""
     assert mab_to_Muv(25.0, 8.0) < mab_to_Muv(25.0, 6.0)
+
+
+# ── Magnitude / luminosity / SFR round trips (TODO.md P2.1) ──────────────
+
+
+def test_Muv_Luv_round_trip() -> None:
+    muv = np.array([-26.0, -22.0, -18.0, -15.0])
+    np.testing.assert_allclose(Luv_to_Muv(Muv_to_Luv(muv)), muv, rtol=0, atol=1e-10)
+
+
+def test_Muv_to_Luv_zero_point() -> None:
+    """M_AB = −2.5 log10 L_ν + 51.60, so M = 51.60 is L_ν = 1 erg s⁻¹ Hz⁻¹."""
+    assert Muv_to_Luv(51.60) == pytest.approx(1.0, rel=1e-10)
+    # Five magnitudes brighter is exactly 100× the luminosity.
+    assert Muv_to_Luv(-20.0) / Muv_to_Luv(-15.0) == pytest.approx(100.0, rel=1e-10)
+
+
+def test_sfr_Luv_round_trip() -> None:
+    sfr = np.array([0.1, 7.4, 296.0])
+    np.testing.assert_allclose(Luv_to_sfr(sfr_to_Luv(sfr)), sfr, rtol=1e-12)
+
+
+def test_sfr_Luv_round_trip_with_explicit_kappa() -> None:
+    kappa = 2.7e-29
+    assert Luv_to_sfr(sfr_to_Luv(5.0, kappa_uv=kappa), kappa_uv=kappa) == pytest.approx(5.0)
+    assert sfr_to_Luv(1.0, kappa_uv=kappa) == pytest.approx(1.0 / kappa)
+
+
+def test_sfr_to_Muv_is_the_composition() -> None:
+    sfr = np.array([1.0, 10.0, 100.0])
+    np.testing.assert_allclose(sfr_to_Muv(sfr), Luv_to_Muv(sfr_to_Luv(sfr)), atol=1e-10)
+
+
+def test_area_deg2_to_steradians() -> None:
+    assert area_deg2_to_steradians(1.0).value == pytest.approx((np.pi / 180) ** 2, rel=1e-12)
+    # The full sky is 4π sr = 41 252.96 deg².
+    assert area_deg2_to_steradians(41252.96).value == pytest.approx(4 * np.pi, rel=1e-6)
+
+
+def test_volume_area_round_trip() -> None:
+    """survey_area_from_volume inverts volume_from_area."""
+    volume = volume_from_area(10.0, 6.5, 7.5)
+    area = survey_area_from_volume(volume.value, 6.5, 7.5)
+    assert area.value == pytest.approx(10.0, rel=1e-5)
