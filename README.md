@@ -124,9 +124,9 @@ when the stored HDF5 carries no halo catalogue or bias estimate.
 The `euclid` group is the post-selection view: the galaxies, halo masses and
 SFRs that survive the $M_\mathrm{UV}$ window, the galaxy overdensity field
 rebuilt from that selected catalogue alone, and that field overlaid on the
-21 cm field. It rebuilds $\delta_\mathrm{gal}$ rather than reading the stored
-one, because `run_simulation.py`'s default `GALAXY_WEIGHTING = "lightcone_sfr"`
-builds it from the lightcone `halo_sfr` field and applies no magnitude cut at
+21 cm field. It rebuilds $\delta_\mathrm{gal}$ from the catalogue rather than
+reading the stored one. The stored field has had the Kaiser RSD step applied,
+and under `GALAXY_WEIGHTING = "lightcone_sfr"` it carries no magnitude cut at
 all. Use `--galaxy-weighting luminosity` to weight the rebuild by
 $L_\mathrm{UV}$ instead of galaxy counts.
 
@@ -142,8 +142,9 @@ $L_\mathrm{UV}$ instead of galaxy counts.
 | `--format {png,pdf,svg}` | `png` | figure file format |
 | `--dpi N` | `200` | figure resolution |
 | `--max-halos N` | `0` (all) | cap on halos loaded, uniformly strided; number densities are rescaled automatically. Lower it when memory is tight |
-| `--m-uv-bright M` | `-22` | bright-end Euclid magnitude cut |
+| `--m-uv-bright M` | the simulation's | bright-end Euclid magnitude cut. Defaults to the simulation's own `M_UV_bright` (HDF5 attribute, else its run manifest, else `-22` for files that record it nowhere). A cut that leaves an empty window is an error |
 | `--galaxy-weighting {number,luminosity}` | `number` | per-halo weight used to rebuild the post-cut $\delta_\mathrm{gal}$ for the `euclid` figure group |
+| `--nbar {catalogue,config}` | `catalogue` | source of $\bar n$ for the shot noise $1/\bar n$: this run's Euclid-selected halos, or the stored `mean_galaxy_density` |
 | `--quiet` | off | suppress progress output |
 
 **Uncertainty-budget overrides** — none of these touches the simulated fields,
@@ -160,6 +161,8 @@ attribute of the stored HDF5:
 | `--wedge-buffer k` | `0.0677` Mpc⁻¹ | foreground-wedge margin — $0.1\ h\ \mathrm{Mpc}^{-1}$, Pober et al. (2014) "moderate" |
 | `--integration-time s` | `3.6e6` (1000 h) | HERA integration time |
 | `--bandwidth Hz` | `8e6` (8 MHz) | per-band bandwidth |
+| `--estimator {auto,coeval,lightcone}` | `auto` (follow the HDF5) | power-spectrum formalism; see [the estimator toggle](#the-estimator-toggle-todomd-p0) |
+| `--subband-bandwidth Hz` | the noise bandwidth | target sub-band width under `lightcone` |
 
 `python run_pipeline.py --help` prints the same list.
 
@@ -180,7 +183,7 @@ variables:
 > `--cpus-per-task`, …) at the top first.
 
 **Simulation parameters have no CLI.** `run_simulation.py` takes no arguments —
-everything is a constant in its configuration block (lines ~95–255), and
+everything is a constant in its configuration block (lines ~149–508), and
 changing any of them needs `--sim force` to take effect:
 
 | Constant | Default | Meaning |
@@ -188,19 +191,20 @@ changing any of them needs `--sim force` to take effect:
 | `SURVEY_AREA_DEG2` | `10.0` | Euclid Deep Field Fornax footprint [deg²] |
 | `SURVEY_Z_CENTRAL` | `7.0` | central redshift of the analysis |
 | `photoz_uncertainty` | `0.256` | absolute $\sigma_z$; also sets the LOS depth of the box — Euclid Collab.: Allen et al. (2026), A&A 711, A25, Sect. 3 / Fig. 4, $0.032\times(1+z)$; two caveats in `NUMBERS_AND_SOURCES.md` §5 |
-| `PHOTOZ_N_SIGMA` | `1` | how many $\sigma_z$ the box spans — 1 → $\Delta z = 0.512$, 2 → $1.024$ |
-| `z_min`, `z_max` | `6.995`, `7.005` | lightcone range — the deliberate smoke-test slab (see below) |
-| `minimum_los_slices` | `100` | floor on $N_z$, overriding the cell-size-matched value |
-| `M_UV_limit` / `M_UV_bright` | `-18` / `-22` | Euclid magnitude window |
-| `mean_galaxy_density` | `7.48e-5` | $\bar n_\mathrm{gal}$ [Mpc⁻³, **not** $h^3$ Mpc⁻³] — Euclid Collab.: Allen et al. (2026), A&A 711, A25, Table 2; see `NUMBERS_AND_SOURCES.md` §2 for the $N/V$ derivation and the cosmology caveat |
-| `GALAXY_WEIGHTING` | `"number"` | `number` \| `luminosity` \| `lightcone_sfr` — how $\delta_\mathrm{gal}$ is built. `number` counts Euclid-selected galaxies, so $P_\mathrm{gal}$ and the shot noise $1/\bar n$ describe the same population |
-| `ESTIMATOR` | `"coeval"` | `coeval` \| `lightcone` — which power-spectrum formalism the run is built for (see below) |
-| `LIGHTCONE_SAMPLING` | derived → `"redshift"` | `redshift` \| `comoving`; `comoving` is `TODO.md` P0.1 |
-| `GALAXY_MEAN_SUBTRACTION` | derived → `"global"` | `global` \| `per_slice`; `per_slice` is `TODO.md` P0.2 |
+| `PHOTOZ_N_SIGMA` | `1` | how many $\sigma_z$ the footprint's LOS depth spans — 1 → $\Delta z = 0.512$, 2 → $1.024$. Sizes the box only; the lightcone range is `z_center`/`z_width` |
+| `z_center`, `z_width` | `7.0`, `1` | lightcone range → `z_min`, `z_max` = 6.5, 7.5 ($L_\mathrm{LOS}$ = 353 Mpc, $N_z$ = 186), see below |
+| `minimum_los_slices` | `100` | floor on $N_z$, overriding the cell-size-matched value (idle at $\Delta z = 1$) |
+| `SAMPLER_MIN_MASS` | `2e8` | halo sampler floor [M☉]. 1e8 overflows 21cmFAST's 32-bit halo index at this box size (`docs/HPC.md` §11.13) |
+| `M_UV_limit` / `M_UV_bright` | `-22` / `-26` | Euclid magnitude window (faint / bright) |
+| `mean_galaxy_density` | `7.48e-5` | $\bar n_\mathrm{gal}$ [Mpc⁻³, **not** $h^3$ Mpc⁻³] — Euclid Collab.: Allen et al. (2026), A&A 711, A25, Table 2; see `NUMBERS_AND_SOURCES.md` §2 for the $N/V$ derivation and the cosmology caveat. Used for the shot noise only with `--nbar config` |
+| `GALAXY_WEIGHTING` | `"number"` | `number` \| `luminosity` \| `lightcone_sfr` — how $\delta_\mathrm{gal}$ is built. `number` counts Euclid-selected galaxies, so $P_\mathrm{gal}$ and the shot noise $1/\bar n$ describe the same population. It also picks the Kaiser RSD form (below) |
+| `ESTIMATOR` | `"lightcone"` | `coeval` \| `lightcone` — which power-spectrum formalism the run is built for (see below) |
+| `LIGHTCONE_SAMPLING` | derived → `"comoving"` | `redshift` \| `comoving`; `comoving` is `TODO.md` P0.1 |
+| `GALAXY_MEAN_SUBTRACTION` | derived → `"per_slice"` | `global` \| `per_slice`; `per_slice` is `TODO.md` P0.2 |
 | `N_THREADS` | `N_THREADS` env → `SLURM_CPUS_PER_TASK` → `os.cpu_count()` | OpenMP threads for 21cmFAST. Its own default is **1**, which is why the 2026-08-20 run spent 38 minutes on a single core |
 | `MINIMIZE_MEMORY` | `True` | Trades peak RAM for intermediate I/O in the C backend |
 | `RANDOM_SEED` | `42` | 21cmFAST initial-conditions seed; recorded in the manifest and the HDF5 attrs |
-| `galaxy_bias` | `8` | fallback only; overwritten by the halo-catalogue estimate (≈ 4.7) |
+| `galaxy_bias` | `8` | fallback only; overwritten by the halo-catalogue estimate (6.28 in the 2026-09-01 run) |
 | `OMEGA_M_0`, `HUBBLE_CONSTANT` | `0.315`, `67.36` | Planck 2018 |
 | `HERA_DISH_DIAMETER` | `14.0` | m |
 | `integration_time`, `bandwidth` | `3.6e6` s, `8e6` Hz | 1000 h, 8 MHz |
@@ -215,15 +219,22 @@ what must be set on a new cluster and which edits need `--sim force`;
 projected forward to the production run — every derived number, the compute,
 memory and storage it needs, and the two blockers in front of it.
 
-> **The committed $z$ range is a deliberate thin slab**, $\Delta z = 0.01$
-> ($L_\mathrm{LOS} = 3.5$ Mpc at $z = 7$). The power-spectrum estimator in
-> `src/analysis.py` assumes statistical homogeneity along the LOS, which only
-> holds for a quasi-coeval box, so configuration and formalism currently match.
-> Widening to a true lightcone requires the estimator work in
-> [`TODO.md`](TODO.md) §P0 — **now implemented, behind the `ESTIMATOR`
-> toggle**, though the range itself has not been widened yet (P0.5).
-> Treat the resulting SNR as a smoke-test
-> number, not a forecast.
+> **The committed $z$ range is a true lightcone**, $z = 6.5$–$7.5$, run with
+> `ESTIMATOR = "lightcone"` since 2026-09-01 (`TODO.md` P0.5). The two must
+> stay consistent: `coeval` assumes statistical homogeneity along the LOS and
+> is only valid on a thin quasi-coeval slab. The production forecast is
+> SNR ≈ 10⁻⁴³. That is a survey-strategy result, not a bug (`TODO.md` P0,
+> [`docs/galaxy_power_and_snr.md`](docs/galaxy_power_and_snr.md)).
+
+**Kaiser RSD.** `run_simulation.py` §5 applies linear redshift-space
+distortions to the galaxy field before writing it. Catalogue fields (`number`,
+`luminosity`) use the additive form $\delta_\mathrm{gal} + f\mu^2\delta_m$,
+with $\delta_m$ the $z_\mathrm{obs}$ `PerturbedField` density
+(`analysis.kaiser_rsd_from_matter`). This leaves the Poisson shot noise at
+$1/\bar n$. `lightcone_sfr` keeps the multiplicative $(1+\beta\mu^2)\,\delta_\mathrm{gal}$.
+The form used is stored as the `rsd_method` attribute and reported in
+`pipeline_summary.json`. Files written before 2026-09-23 used the
+multiplicative form throughout (`TODO.md` P1.6).
 
 ### 3. Run the notebooks
 
@@ -306,8 +317,9 @@ come up blank.
 |------|----------|
 | `outputs/lightcone_data.h5` | Simulation fields, halo catalogue, and metadata (Part 1) |
 | `outputs/analysis_products.h5` | Cached $P_{21}$, $P_\mathrm{gal}$, $P_{21\times\mathrm{gal}}$ and the $k$-grid, plus the `uncertainty_budget` group (damped spectra, wedge mask, $\sigma$ terms, per-mode SNR) |
-| `outputs/figures/*.png` | The 18 figures listed in the figure-group table above |
-| `outputs/pipeline_summary.json` | Scalar results: $\langle x_\mathrm{HI}\rangle$, wedge slopes, $\sigma_r$, total SNR, $\langle b_g\rangle$, selection counts. Overwritten every run |
+| `outputs/figures/figNN_*.png` | The 20 figures listed in the figure-group table above |
+| `outputs/pipeline_summary.json` | Scalar results: $\langle x_\mathrm{HI}\rangle$, `rsd_method`, wedge slopes, $\sigma_r$, total and per-sub-band SNR, $\langle b_g\rangle$, selection counts. Overwritten every run |
+| `outputs/sigma_z_sweep.json` | One uncertainty budget per $\sigma_z$ (only with `--sweep-sigma-z`) |
 | `outputs/runs/sim_<run_id>.json` | One manifest per simulation run: every configuration parameter, the derived geometry, the pre-flight cost estimate, code revision and package versions, per-stage timings, and peak memory. **Never overwritten** — see below |
 
 **Run manifests.** `run_simulation.py` writes
@@ -329,8 +341,8 @@ Est. halos  : 9.370e+08 in 1.150e+08 Mpc³  →  26.2 GB on disk, ~52.5 GB resid
   *** WARNING: halo_coords would hold 2.811e+09 elements, 1.31x INT_MAX ***
 ```
 
-A full run on the fiducial $128^2 \times 100$ lightcone (114 M halos, 2.8 GB
-HDF5) takes ~35 s on a laptop when the simulation itself is skipped: ~1 s for
+On the old $128^2 \times 100$ smoke-test lightcone (114 M halos, 2.8 GB HDF5), a
+full run took ~35 s on a laptop when the simulation itself was skipped: ~1 s for
 the three power spectra, the rest dominated by reading the halo catalogue and
 rendering the catalogue-based figures. Use `--plots power snr` to skip the
 catalogue entirely (it is not loaded when no figure needs it), or `--max-halos`
@@ -351,13 +363,17 @@ to cap the memory footprint.
 │   ├── plot_fields.ipynb                  # Part 2 — field & catalogue figures
 │   └── analysis.ipynb                     # Part 3 — power spectra & SNR
 ├── src/
-│   ├── analysis.py                        # Power spectra, wedge, noise, SNR, bias
+│   ├── analysis.py                        # Power spectra, wedge, noise, SNR, bias, Kaiser RSD
 │   ├── figures.py                         # All pipeline figures (headless)
 │   ├── dataio.py                          # HDF5 loading + analysis-product cache
 │   ├── conversions.py                     # Cosmological conversion utilities
+│   ├── foregrounds.py                     # Synthetic foreground injection/removal (notebook §7e)
+│   ├── provenance.py                      # Run manifests, thread resolution, cost estimate
+│   ├── smoke_test.py                      # --smoke-test overrides and shape checks
 │   └── FOV_to_cMpc.py                     # Survey geometry CLI
 ├── tests/                                 # pytest suite for src/ and the pipeline
 ├── docs/                                  # Reference & methodology notes
+│   └── checks/                            # Standalone validation scripts (galaxy power, bias)
 ├── _archive/
 │   └── 21cmfast_HERAxEuclid.ipynb         # Notebook 2 — coeval (superseded)
 ├── outputs/                               # Simulation products (gitignored)
@@ -365,6 +381,8 @@ to cap the memory footprint.
 ├── env.yml                                # Conda environment specification
 ├── requirements.txt                       # Pinned pip freeze of the env
 ├── PIPELINE.md                            # HPC pipeline summary + flowchart
+├── NUMBERS_AND_SOURCES.md                 # Every adopted number and its literature source
+├── TODO.md                                # Outstanding work, priority-ordered
 ├── CHANGELOG.md                           # Record of all project changes
 └── README.md                              # This file
 ```
@@ -400,7 +418,7 @@ assumes the box is statistically homogeneous along the line of sight. That
 holds for the committed quasi-coeval slab and fails for a true lightcone, so
 both formalisms now exist:
 
-| | `"coeval"` (default) | `"lightcone"` |
+| | `"coeval"` | `"lightcone"` (configured) |
 |---|---|---|
 | LOS sampling | uniform in redshift | uniform in comoving distance (P0.1) |
 | Mean subtraction | one global scalar | per-slice, both fields (P0.2) |
@@ -408,8 +426,9 @@ both formalisms now exist:
 | Noise bandwidth | the configured 8 MHz | each band's own frequency span (P0.4) |
 | Result | one spectrum, one SNR | one spectrum and budget per band, combined in quadrature |
 
-`ESTIMATOR = "coeval"` reproduces every number this pipeline has produced,
-bit for bit; everything P0 added is opt-in. The analysis stage reads the
+`ESTIMATOR = "coeval"` reproduces every pre-P0 number bit for bit. The
+committed configuration uses `"lightcone"`, which the 2026-09-01 production run
+used. The analysis stage reads the
 `estimator` attribute back from the HDF5 and follows it, so the simulation and
 the analysis cannot silently disagree — `--estimator {auto,coeval,lightcone}`
 overrides that for a re-analysis from cached spectra, and
@@ -417,8 +436,8 @@ overrides that for a re-analysis from cached spectra, and
 which is the point of P0.4).
 
 Under `lightcone`, per-band results reach `pipeline_summary.json` under
-`subbands` and are printed as a table. **P0.5 — widening the redshift range
-itself — is still open**; see [`TODO.md`](TODO.md).
+`subbands` and are printed as a table. P0.5, widening the redshift range to
+$z = 6.5$–7.5, was done on 2026-09-01; see [`TODO.md`](TODO.md).
 
 ## Documentation
 
@@ -430,6 +449,7 @@ itself — is still open**; see [`TODO.md`](TODO.md).
 | [`docs/simulation_spec.md`](docs/simulation_spec.md) | **The planned run's specification and its cost** — every parameter and derived number for the production lightcone ($z = 6.55$–$7.45$ in the footprint-derived box), the compute / memory / scratch / wall-time requirements with their measured baselines, the two blockers that stand in front of it, a SLURM template, and what to look up about a new cluster to firm up the wall-time estimate |
 | [`docs/HPC.md`](docs/HPC.md) | **Parameter-level ground truth for the HPC run** — every configuration value, derived quantity, formula with its evaluated number at $z=7$, file written, disk footprint, and known inconsistency. **§13 is the user-defined parameter checklist** |
 | [`docs/uncertainty_budget.md`](docs/uncertainty_budget.md) | **The uncertainty budget, end to end** — every formula of the photo-$z$ / wedge / noise / SNR chain with its evaluated number at $z=7$, the audit against the source notebook, the CLI overrides, the HDF5 schema, and what the calculation still does not do |
+| [`NUMBERS_AND_SOURCES.md`](NUMBERS_AND_SOURCES.md) | Every adopted number, where it is set, and its literature source (or that none is confirmed yet) |
 | [`CHANGELOG.md`](CHANGELOG.md) | Chronological record of all changes, including corrected literature values |
 | [`TODO.md`](TODO.md) | Outstanding work, priority-ordered — **including the lightcone power-spectrum corrections a wider $\Delta z$ would require** |
 | [`docs/INSTALL_21cmFASTv4.md`](docs/INSTALL_21cmFASTv4.md) | Step-by-step 21cmFAST v4.1.1 install on CSD3/HPC, plus fixes for quota, conda-plugin, and FFTW linking failures |
@@ -448,7 +468,7 @@ least one corresponding test, in `tests/test_<module>.py`.
 conda run -n 21cmfast pytest tests/ -v
 ```
 
-**Current status: 146 tests, all passing in ~22 s.** No test invokes 21cmFAST —
+**Current status: 396 tests, all passing in ~70 s** (2026-11-26). No test invokes 21cmFAST —
 `tests/conftest.py` writes a synthetic `lightcone_data.h5` with the same schema
 (16² × 12 cells, 4 000 halos), so the whole suite runs offline. What each file
 exercises is tabulated in

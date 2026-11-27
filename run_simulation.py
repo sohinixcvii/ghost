@@ -15,8 +15,12 @@ Usage
     conda activate 21cmfast
     python run_simulation.py
 
-    # SLURM job submission
-    sbatch submit_job.sh
+    # Pre-flight on a tiny configuration (writes to outputs/smoke_test/)
+    python run_simulation.py --smoke-test
+
+    # Usually run through the driver instead, which also does the analysis
+    # (submit_job.sh is a plain launcher with no #SBATCH directives)
+    bash submit_job.sh --sim force
 
 Output
 ------
@@ -59,6 +63,7 @@ from src.analysis import (
     T_STAR_DEFAULT,
     effective_galaxy_bias,
     galaxy_overdensity_from_catalogue,
+    kaiser_rsd_from_matter,
     select_euclid_halos,
     star_formation_timescale,
     stellar_mass_to_sfr,
@@ -286,33 +291,32 @@ DISK_SAFETY_FACTOR = 1.25
 # ---------------------------------------------------------------------------
 #  Lightcone redshift range
 # ---------------------------------------------------------------------------
-# SMOKE-TEST SLAB — deliberately narrow. Delta z = 0.01 gives L_LOS = 3.5 Mpc
-# at z ~ 7, which minimum_los_slices floors to N_z = 100 (a 0.035 Mpc LOS cell
-# against a 2 Mpc transverse cell, ~57x oversampled). It is quasi-coeval, with
-# negligible redshift evolution along the LOS.
+# TRUE LIGHTCONE — z = 6.5 - 7.5 (Delta z = 1, L_LOS ~ 353 Mpc, N_z = 186 at
+# the 1.9 Mpc transverse cell), widened on 2026-09-01 (TODO.md P0.5) once the
+# lightcone estimator (P0.1 - P0.4) had landed. It is NOT quasi-coeval: the
+# signal evolves along the LOS, which is why ESTIMATOR = "lightcone" below.
 #
-# This is intentional and must stay this way for now: the power-spectrum
-# estimator in src/analysis.py assumes statistical homogeneity along the LOS,
-# which only holds for a quasi-coeval box. Widening to a true lightcone
-# (z = 6.5 - 7.5, L_LOS = 350.8 Mpc, N_z = 175) requires the estimator work in
-# TODO.md P0 first — otherwise the FFT is applied to unevenly sampled,
-# redshift-evolving data and the resulting spectra are not trustworthy.
+# Narrowing back to a thin slab (the old z = 6.995 - 7.005 smoke-test range,
+# L_LOS = 3.5 Mpc) is only valid with ESTIMATOR = "coeval"; widening further
+# with ESTIMATOR = "coeval" applies one FFT to redshift-evolving data and the
+# resulting spectra are not trustworthy.
 #
-# DO NOT widen this range without doing TODO.md P0.1 and P0.2 first.
+# The coeval/lightcone estimator choice and this range must stay consistent.
 #
-# The survey footprint implies a much wider range -- SIM_BOX.z_min/z_max =
-# 6.744/7.256 (delta_z = 0.512, L_LOS = 179.3 Mpc) from the photo-z depth above.
-# That is the range this forecast *should* run once TODO.md P0 lands; the
-# transverse box size is already sized for it. Until then the slab below
-# deliberately overrides it, so only BOX_LEN/HII_DIM/DIM are footprint-driven.
-SURVEY_Z_MIN = SIM_BOX.z_min   # 6.744 — survey-derived, not used yet
-SURVEY_Z_MAX = SIM_BOX.z_max   # 7.256 — survey-derived, not used yet
+#
+# The survey footprint implies a narrower range -- SIM_BOX.z_min/z_max =
+# 6.744/7.256 (delta_z = 0.512, L_LOS = 179.3 Mpc) from the photo-z depth
+# above. The transverse box size is sized from it, but the redshift range
+# below deliberately does not use it: the run spans z_width = 1 instead, so
+# only BOX_LEN/HII_DIM/DIM are footprint-driven.
+SURVEY_Z_MIN = SIM_BOX.z_min   # 6.744 — survey-derived, recorded only
+SURVEY_Z_MAX = SIM_BOX.z_max   # 7.256 — survey-derived, recorded only
 
 z_center = 7.0
 z_width  = 1
 
-z_min = z_center - z_width / 2   # 6.9
-z_max = z_center + z_width / 2   # 7.1
+z_min = z_center - z_width / 2   # 6.5
+z_max = z_center + z_width / 2   # 7.5
 
 
 # ---------------------------------------------------------------------------
@@ -354,9 +358,9 @@ mean_galaxy_density = 7.48e-5   # n_bar  [Mpc^-3]  (see the block above)
 # ---------------------------------------------------------------------------
 #  How the galaxy overdensity field is weighted
 # ---------------------------------------------------------------------------
-# "lightcone_sfr" (default) — delta_gal from the lightcone `halo_sfr` field,
-#     i.e. the per-cell SFR density integrated over all halos.  This is the
-#     original behaviour and the only mode that evolves along the LOS.
+# "lightcone_sfr" — delta_gal from the lightcone `halo_sfr` field, i.e. the
+#     per-cell SFR density integrated over all halos.  This was the original
+#     default, and is the only mode that evolves along the LOS.
 #
 # "number" — delta_gal = N / <N> - 1 from the Euclid-selected halo catalogue.
 #     One unit of weight per detectable galaxy.
@@ -437,14 +441,14 @@ n_bins_parallel = 20
 # ---------------------------------------------------------------------------
 #  Estimator formalism  (TODO.md P0)
 # ---------------------------------------------------------------------------
-# "coeval" (default) — the historical formalism, valid for the quasi-coeval
-#     slab this pipeline has always run: lightcone slices spaced uniformly in
-#     *redshift*, and a single global mean removed from each field.  Every
-#     result produced before P0 landed used this, and it reproduces them
-#     exactly.
+# "coeval" — the historical formalism, valid only for a quasi-coeval slab:
+#     lightcone slices spaced uniformly in *redshift*, and a single global
+#     mean removed from each field.  Every result produced before P0 landed
+#     used this, and it reproduces them exactly.
 #
-# "lightcone" — the P0 formalism, required once Delta z is wide enough that
-#     the box evolves along the line of sight:
+#
+# "lightcone" (current) — the P0 formalism, required once Delta z is wide
+#     enough that the box evolves along the line of sight, as it now is:
 #       P0.1  slices spaced uniformly in *comoving distance*, so the FFT does
 #             not mis-assign k_parallel  (set here, in the lightconer)
 #       P0.2  per-slice mean subtraction, so the LOS ramp in <T_b> and <SFR>
@@ -996,6 +1000,24 @@ if HAS_21CMFAST:
         halo_catalog=halo_catalog,
     )
 
+    # 3b. The Eulerian matter density at z_obs, for the Kaiser RSD term of
+    #     the catalogue galaxy field (§5, TODO.md P1.6).  Same initial
+    #     conditions and redshift as the halos, so it is the density they
+    #     were perturbed with; the lightcone already cached a PerturbedField
+    #     per node, so at a node redshift this is a load, not a recompute.
+    #     HII_DIM^3 float32 is ~67 MB at production size.
+    matter_density_obs = None
+    if GALAXY_WEIGHTING in GALAXY_WEIGHTING_MODES:
+        perturbed_field = p21c.perturb_field(
+            redshift=z_obs,
+            inputs=inputs,
+            initial_conditions=initial_conditions,
+        )
+        matter_density_obs = np.array(perturbed_field.get("density"), dtype=np.float32)
+        del perturbed_field
+        print(f"  Matter density at z_obs: {matter_density_obs.shape}, "
+              f"std = {matter_density_obs.std():.3f}")
+
     # This is the memory high-water mark of the whole script: the Lagrangian
     # catalogue and its perturbed copy are both resident, ~28 bytes per halo
     # each, plus the DIM^3 initial conditions.  At BOX_LEN = 486.33 Mpc that
@@ -1045,6 +1067,7 @@ if HAS_21CMFAST:
 
 else:
     # Empty arrays when 21cmFAST is unavailable
+    matter_density_obs = None
     halo_masses    = np.array([])
     halo_coords    = np.array([]).reshape(0, 3)
     stellar_masses = np.array([])
@@ -1337,9 +1360,20 @@ if galaxy_bias_catalog is not None and galaxy_bias_hmf is not None:
 # 5  Kaiser redshift-space distortions
 # ===========================================================================
 # The galaxy overdensity is boosted along the LOS by coherent infall
-# (Kaiser 1987):
+# (Kaiser 1987).  Two forms, identical for a noiseless field δ_gal = b δ_m:
 #
-#   δ_gal^(s)(k) = (1 + β μ²) δ_gal(k),   β = f/b
+#   additive        δ_gal^(s)(k) = δ_gal(k) + f μ² δ_m(k)
+#   multiplicative  δ_gal^(s)(k) = (1 + β μ²) δ_gal(k),   β = f/b
+#
+# They differ in what they do to the part of δ_gal that is NOT b δ_m.  For a
+# field counted from a discrete catalogue that part is Poisson noise, and the
+# multiplicative form scales it too: the shot noise becomes
+# ⟨(1 + β μ²)²⟩/n̄ (x1.111 at β = 0.159) instead of 1/n̄, and anisotropic.
+# RSD moves galaxies; it does not change how many there are, so the additive
+# form -- the velocity term sourced by the matter -- is the correct one for
+# catalogue fields, and needs no bias at all (TODO.md P1.6).  The smooth
+# lightcone_sfr field has no discreteness term and keeps the historical
+# multiplicative form, so its numbers are unchanged.
 #
 # The growth rate f and bias b are evaluated at z_obs (midpoint of the
 # lightcone). The non-cubic box shape (HII_DIM, HII_DIM, N_z) is accounted
@@ -1390,14 +1424,55 @@ k_magnitude[0, 0, 0] = 1.0   # avoid division by zero at DC
 mu = KZ / k_magnitude
 mu[0, 0, 0] = 0.0
 
-# Apply Kaiser boost in Fourier space
-kaiser_factor          = 1.0 + beta_rsd * mu**2
-galaxy_overdensity_k   = np.fft.fftn(galaxy_overdensity)
-galaxy_overdensity_rsd = np.fft.ifftn(galaxy_overdensity_k * kaiser_factor).real
+# ── Matter density on the galaxy field's grid, when there is one ──────────
+#   catalogue fields : the z_obs PerturbedField, first N_z cells along the LOS
+#                      -- the same slab the halos were deposited into (§3b)
+#   synthetic        : the fallback's own density field, which it sampled
+#   lightcone_sfr    : none; the field is smooth, multiplicative form kept
+if matter_density_obs is not None:
+    n_los_gal = galaxy_overdensity.shape[2]
+    if matter_density_obs.shape[:2] != galaxy_overdensity.shape[:2]:
+        raise ValueError(
+            f"PerturbedField density {matter_density_obs.shape} and the galaxy "
+            f"field {galaxy_overdensity.shape} differ transversely"
+        )
+    if matter_density_obs.shape[2] < n_los_gal:
+        # The lightcone is deeper than the coeval box (only in reduced
+        # configurations such as --smoke-test; production has BOX_LEN >
+        # L_los).  The box is periodic, so wrap it -- but the halo deposit
+        # does not wrap, so the galaxy field past BOX_LEN is empty anyway.
+        print(f"  WARNING: L_los spans {n_los_gal} cells but the coeval box only "
+              f"{matter_density_obs.shape[2]}; tiling the periodic density "
+              f"along the LOS for the RSD term.")
+        wrap = np.arange(n_los_gal) % matter_density_obs.shape[2]
+        rsd_matter = np.take(matter_density_obs, wrap, axis=2)
+    else:
+        rsd_matter = matter_density_obs[:, :, :n_los_gal]
+    del matter_density_obs
+elif not HAS_21CMFAST:
+    rsd_matter = density_field
+else:
+    rsd_matter = None
 
-print(f"\nBefore RSD  →  δ_gal std = {galaxy_overdensity.std():.3f}")
+if rsd_matter is not None:
+    rsd_method = "kaiser_additive"
+    galaxy_overdensity_rsd = kaiser_rsd_from_matter(
+        galaxy_overdensity, rsd_matter, growth_rate,
+        cell_size_perp=cell_size, cell_size_los=dz_cell,
+    )
+    del rsd_matter
+    print("\nRSD form      : additive, δ_gal + f μ² δ_m "
+          "(shot noise left at 1/n̄)")
+else:
+    rsd_method = "kaiser_multiplicative"
+    kaiser_factor          = 1.0 + beta_rsd * mu**2
+    galaxy_overdensity_k   = np.fft.fftn(galaxy_overdensity)
+    galaxy_overdensity_rsd = np.fft.ifftn(galaxy_overdensity_k * kaiser_factor).real
+    print(f"\nRSD form      : multiplicative, (1 + β μ²) δ_gal "
+          f"(max boost {1 + beta_rsd:.3f}× at μ = 1)")
+
+print(f"Before RSD  →  δ_gal std = {galaxy_overdensity.std():.3f}")
 print(f"After  RSD  →  δ_gal std = {galaxy_overdensity_rsd.std():.3f}")
-print(f"Max Kaiser boost (μ=1)   = {1 + beta_rsd:.3f}×")
 
 galaxy_overdensity = galaxy_overdensity_rsd
 
@@ -1455,6 +1530,7 @@ with h5py.File(OUTPUT_FILE, "w") as f:
     f.attrs["t_STAR"]              = T_STAR_DEFAULT
     f.attrs["sfr_timescale_yr"]    = t_sf_yr
     f.attrs["beta_rsd"]            = beta_rsd
+    f.attrs["rsd_method"]          = rsd_method
     f.attrs["smoke_test"]              = SMOKE_TEST
     f.attrs["estimator"]               = ESTIMATOR
     f.attrs["lightcone_sampling"]      = LIGHTCONE_SAMPLING
@@ -1463,6 +1539,9 @@ with h5py.File(OUTPUT_FILE, "w") as f:
     f.attrs["galaxy_weighting"]    = GALAXY_WEIGHTING
     f.attrs["photoz_uncertainty"]  = photoz_uncertainty
     f.attrs["M_UV_limit"]          = M_UV_limit
+    # The analysis stage defaults its bright cut to this, so the two cannot
+    # disagree (before 2026-11-26 it assumed -22, an empty window at -22/-26).
+    f.attrs["M_UV_bright"]         = M_UV_bright
     # ── Survey footprint provenance of the box geometry ──────────────────
     f.attrs["survey_area_deg2"]    = SURVEY_AREA_DEG2
     f.attrs["survey_z_central"]    = SURVEY_Z_CENTRAL
@@ -1513,6 +1592,7 @@ manifest.record("results", {
         None if galaxy_bias_hmf is None else float(galaxy_bias_hmf)
     ),
     "beta_rsd": float(beta_rsd),
+    "rsd_method": rsd_method,
     "sfr_timescale_yr": float(t_sf_yr),
 })
 manifest.record("outputs", {

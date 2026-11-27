@@ -1,0 +1,90 @@
+## ghost.mplstyle: project-wide matplotlib style for the ghost repo.
+##
+## Load it with ghost_style.use() (src/ghost_style.py), not with plt.style.use
+## directly: mplstyle files cannot define colormaps, so the ghost_winter,
+## ghost_ember and ghost_icefire maps named below are registered by
+## ghost_style.py, which then applies this file by absolute path.
+##
+## In mplstyle files '#' starts a comment, so bare hex colours omit it.
+##
+## Palette:
+##   ICE   0072B2  21 cm / HERA / neutral hydrogen
+##   FIRE  D55E00  galaxies / Euclid
+##   GOLD  E69F00  cross-power / the detection
+##   WALL  6B7785  foregrounds, noise, wedge
+##   GREEN 009E73  forecasts, model curves
+##   NIGHT 1A1A1A  text and axes
+##
+## Fonts: the repo sets no font family, usetex or mathtext option (see
+## src/figures.py:apply_plot_style), so neither does this file; matplotlib's
+## defaults (DejaVu Sans, mathtext.fontset dejavusans, usetex False) stay.
+
+## ---- Colour and line-style cycle --------------------------------------------
+## Paired so series stay distinguishable in grayscale.
+axes.prop_cycle: (cycler('color', ['0072B2', 'D55E00', 'E69F00', '6B7785', '009E73', '1A1A1A']) + cycler('linestyle', ['-', '--', '-.', ':', (0, (5, 1.5, 1, 1.5, 1, 1.5)), (0, (8, 2))]))
+
+## ---- Text and axes colours (NIGHT) ------------------------------------------
+text.color:        1A1A1A
+axes.edgecolor:    1A1A1A
+axes.labelcolor:   1A1A1A
+axes.titlecolor:   1A1A1A
+xtick.color:       1A1A1A
+ytick.color:       1A1A1A
+xtick.labelcolor:  1A1A1A
+ytick.labelcolor:  1A1A1A
+
+## ---- Faces and grid ---------------------------------------------------------
+figure.facecolor:  white
+axes.facecolor:    F7F7F5
+savefig.facecolor: white
+axes.grid:         True
+axes.grid.which:   major
+axes.axisbelow:    True
+grid.color:        1A1A1A
+grid.alpha:        0.12
+grid.linewidth:    0.4
+grid.linestyle:    -
+
+## ---- Spines and ticks -------------------------------------------------------
+## Top and right spines hidden, so ticks are drawn on the bottom and left only
+## (the repo's current figures use one-sided ticks too).
+axes.spines.top:   False
+axes.spines.right: False
+axes.linewidth:    0.8
+xtick.direction:   in
+ytick.direction:   in
+xtick.top:         False
+ytick.right:       False
+xtick.major.size:  3.5
+ytick.major.size:  3.5
+xtick.minor.size:  2
+ytick.minor.size:  2
+xtick.major.width: 0.8
+ytick.major.width: 0.8
+xtick.minor.width: 0.6
+ytick.minor.width: 0.6
+
+## ---- Sizes for a two-column paper figure (column width ~3.4 in) ------------
+figure.figsize:    3.4, 2.6
+font.size:         8
+axes.titlesize:    9
+axes.labelsize:    8
+xtick.labelsize:   7
+ytick.labelsize:   7
+legend.fontsize:   7
+legend.frameon:    False
+figure.titlesize:  9
+lines.linewidth:   1.2
+lines.markersize:  3.5
+figure.constrained_layout.use: True
+
+## ---- Output -----------------------------------------------------------------
+figure.dpi:        150
+savefig.dpi:       300
+savefig.bbox:      tight
+savefig.pad_inches: 0.02
+
+## ---- Images -----------------------------------------------------------------
+## ghost_ember is registered by ghost_style.py (mplstyle files can't define
+## colormaps); load this file through ghost_style.use() so the name resolves.
+image.cmap:        ghost_ember

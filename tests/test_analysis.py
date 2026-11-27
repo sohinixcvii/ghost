@@ -823,3 +823,126 @@ def test_selected_number_density_agrees_with_select_euclid_halos() -> None:
     )
     n = analysis.selected_number_density(sfr, 1000.0, -18.0, -22.0)
     assert n == pytest.approx(selection.M_UV.size / 1000.0)
+
+
+# ── Kaiser RSD: additive form, shot noise untouched (TODO.md P1.6) ─────────
+
+def _kaiser_multiplicative(delta, beta, dx, dz):
+    """The pre-2026-09-23 form, (1 + β μ²) δ, kept here as the reference."""
+    n, _, n_z = delta.shape
+    kx = np.fft.fftfreq(n, d=dx) * 2 * np.pi
+    kz = np.fft.fftfreq(n_z, d=dz) * 2 * np.pi
+    KX, KY, KZ = np.meshgrid(kx, kx, kz, indexing="ij")
+    k = np.sqrt(KX ** 2 + KY ** 2 + KZ ** 2)
+    k[0, 0, 0] = 1.0
+    mu = KZ / k
+    return np.fft.ifftn(np.fft.fftn(delta) * (1 + beta * mu ** 2)).real
+
+
+def _white_power(field):
+    """Mean |FFT|² per cell, excluding k = 0: the white-noise level."""
+    power = np.abs(np.fft.fftn(field)) ** 2 / field.size
+    power.flat[0] = np.nan
+    return np.nanmean(power)
+
+
+def test_kaiser_matches_the_multiplicative_form_for_a_noiseless_field() -> None:
+    """With δ_g = b δ_m exactly, δ_g + f μ² δ_m = (1 + β μ²) δ_g."""
+    rng = np.random.default_rng(3)
+    delta_m = rng.standard_normal((16, 16, 12))
+    bias, growth = 6.0, 0.97
+    delta_g = bias * delta_m
+
+    additive = analysis.kaiser_rsd_from_matter(delta_g, delta_m, growth, 2.0, 1.5)
+    multiplicative = _kaiser_multiplicative(delta_g, growth / bias, 2.0, 1.5)
+    np.testing.assert_allclose(additive, multiplicative, atol=1e-10)
+
+
+def test_kaiser_leaves_pure_shot_noise_alone() -> None:
+    """A field with no clustering has no RSD: the Poisson noise is unchanged."""
+    rng = np.random.default_rng(4)
+    counts = rng.poisson(0.5, size=(24, 24, 16)).astype(float)
+    delta_g = counts / counts.mean() - 1.0
+
+    out = analysis.kaiser_rsd_from_matter(
+        delta_g, np.zeros_like(delta_g), 0.97, 2.0, 2.0,
+    )
+    np.testing.assert_array_equal(out, delta_g)
+
+
+def test_kaiser_does_not_inflate_the_shot_noise() -> None:
+    """The multiplicative form scales white noise by ⟨(1+βμ²)²⟩; this one does not."""
+    rng = np.random.default_rng(5)
+    shape = (32, 32, 32)
+    delta_m = 0.05 * rng.standard_normal(shape)
+    noise = rng.standard_normal(shape)
+    beta, growth = 0.5, 1.0
+    delta_g = (growth / beta) * delta_m + noise
+
+    additive = analysis.kaiser_rsd_from_matter(delta_g, delta_m, growth, 2.0, 2.0)
+    multiplicative = _kaiser_multiplicative(delta_g, beta, 2.0, 2.0)
+
+    # Residual after removing the correct RSD'd clustering = the noise alone.
+    clustering_s = analysis.kaiser_rsd_from_matter(
+        (growth / beta) * delta_m, delta_m, growth, 2.0, 2.0,
+    )
+    noise_level = _white_power(noise)
+    assert _white_power(additive - clustering_s) == pytest.approx(noise_level, rel=1e-10)
+    boosted = _white_power(multiplicative - clustering_s) / noise_level
+    assert boosted == pytest.approx(1 + 2 * beta / 3 + beta ** 2 / 5, rel=0.05)
+
+
+def test_kaiser_preserves_the_mean_and_touches_only_los_modes() -> None:
+    """μ = 0 modes (k_∥ = 0, including k = 0) are unchanged."""
+    rng = np.random.default_rng(6)
+    delta_m = rng.standard_normal((16, 16, 10))
+    delta_g = 3.0 * delta_m + 0.2
+
+    out = analysis.kaiser_rsd_from_matter(delta_g, delta_m, 0.9, 2.0, 2.0)
+    assert out.mean() == pytest.approx(delta_g.mean(), abs=1e-12)
+    np.testing.assert_allclose(
+        np.fft.fftn(out)[:, :, 0], np.fft.fftn(delta_g)[:, :, 0], atol=1e-9,
+    )
+
+
+def test_kaiser_rejects_mismatched_grids() -> None:
+    with pytest.raises(ValueError, match="shape"):
+        analysis.kaiser_rsd_from_matter(
+            np.zeros((8, 8, 6)), np.zeros((8, 8, 5)), 0.9, 2.0, 2.0,
+        )
+
+
+# ── The taper preserves the white-noise level (NEB = 1 is correct) ─────────
+
+def test_tapered_estimator_preserves_the_white_noise_level() -> None:
+    """
+    Power of unit white noise is sigma^2 V_cell with or without the taper.
+
+    This is why ``NOISE_EQUIVALENT_BANDWIDTH`` stays 1 under the tapered
+    sub-band estimator: dividing by <w^2> already normalises the window, so
+    a window NEB (~2 for Blackman-Harris) in the noise model would
+    double-count it.  The taper does widen the scatter, because neighbouring
+    k_parallel modes become correlated.
+    """
+    rng = np.random.default_rng(11)
+    n, n_z, box, los = 16, 62, 32.0, 117.8
+    window = analysis.blackman_harris_taper(n_z)
+    v_cell = (box / n) ** 2 * (los / n_z)
+
+    levels, scatter = {}, {}
+    for tapered in (False, True):
+        power = np.array([
+            analysis.compute_cylindrical_cross_power(
+                field, field, box, los, n_bins_perp=6, n_bins_parallel=6,
+                taper=window if tapered else None,
+            )[2]
+            for field in (rng.standard_normal((n, n, n_z)) for _ in range(60))
+        ])
+        mean = np.nanmean(power, axis=0)
+        good = np.isfinite(mean) & (mean > 0)
+        levels[tapered] = np.nanmedian(mean[good]) / v_cell
+        scatter[tapered] = np.nanmedian(np.nanstd(power, axis=0)[good] / mean[good])
+
+    assert levels[False] == pytest.approx(1.0, rel=0.03)
+    assert levels[True] == pytest.approx(1.0, rel=0.03)
+    assert scatter[True] > scatter[False]

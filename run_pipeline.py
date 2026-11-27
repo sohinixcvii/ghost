@@ -59,7 +59,7 @@ import subprocess
 import sys
 import time
 import warnings
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -769,6 +769,104 @@ def sigma_z_sweep(
     return rows
 
 
+#: Bright-end cut assumed for files that record it nowhere.  Every such file
+#: predates the 2026-09 Euclid window change and was simulated with
+#: -22 < M_UV < -18, so -22 is right for them and only for them.
+LEGACY_M_UV_BRIGHT = -22.0
+
+
+def _manifest_parameter(data: SimulationData, name: str) -> Optional[float]:
+    """
+    Look a configuration parameter up in the run manifest that produced ``data``.
+
+    Tries the path stored in the ``run_manifest`` attribute first, then
+    ``runs/sim_<run_id>.json`` beside the HDF5 — the stored path is absolute
+    and usually points at the machine the simulation ran on.
+
+    Returns
+    -------
+    float or None
+        The value, or None when no readable manifest records it.
+    """
+    candidates = []
+    stored = data.get_str("run_manifest", "")
+    if stored:
+        candidates.append(stored)
+    run_id = data.get_str("run_id", "")
+    if run_id and data.path:
+        candidates.append(os.path.join(
+            os.path.dirname(os.path.abspath(data.path)), "runs", f"sim_{run_id}.json",
+        ))
+    for candidate in candidates:
+        try:
+            with open(candidate) as handle:
+                value = json.load(handle).get("parameters", {}).get(name)
+        except (OSError, ValueError):
+            continue
+        if value is not None:
+            return float(value)
+    return None
+
+
+def resolve_m_uv_bright(
+    data: SimulationData, override: Optional[float] = None,
+) -> Tuple[float, str]:
+    """
+    The bright-end Euclid cut, taken from the simulation unless overridden.
+
+    The faint end has always come from the HDF5 (``M_UV_limit``); the bright
+    end used to be a fixed CLI default of -22, which silently gave an *empty*
+    window once the simulation moved to -26 < M_UV < -22.  Resolution order:
+
+    1. ``override`` (``--m-uv-bright``)
+    2. the ``M_UV_bright`` root attribute (written since 2026-11-26)
+    3. ``parameters.M_UV_bright`` in the run manifest
+    4. :data:`LEGACY_M_UV_BRIGHT`, for files that predate all of the above
+
+    Parameters
+    ----------
+    data : SimulationData
+        Loaded simulation.
+    override : float, optional
+        Explicit value from the command line.
+
+    Returns
+    -------
+    float
+        The bright-end cut.
+    str
+        Where it came from, for the log.
+
+    Raises
+    ------
+    ValueError
+        If the cut is not brighter (more negative) than the faint limit, so
+        that no galaxy could pass the selection.
+    """
+    if override is not None:
+        value, source = float(override), "--m-uv-bright"
+    else:
+        stored = data.get("M_UV_bright", float("nan"))
+        if np.isfinite(stored):
+            value, source = float(stored), "HDF5 attribute"
+        else:
+            from_manifest = _manifest_parameter(data, "M_UV_bright")
+            if from_manifest is not None:
+                value, source = from_manifest, "run manifest"
+            else:
+                value, source = LEGACY_M_UV_BRIGHT, "legacy default"
+
+    faint = float(data.get("M_UV_limit", -18.0))
+    if not value < faint:
+        raise ValueError(
+            f"Euclid window is empty: M_UV_bright = {value:g} ({source}) is not "
+            f"brighter than the faint limit M_UV_limit = {faint:g}. Pass "
+            f"--m-uv-bright with the bright cut the simulation used "
+            f"(run_simulation.py M_UV_bright)."
+        )
+    return value, source
+
+
 def bias_stage(
     data: SimulationData,
     m_uv_bright: float = -22.0,
@@ -1094,6 +1192,9 @@ def build_summary(
             "mean_brightness_temp_mK": float(np.mean(data.brightness_temp_field)),
             "galaxy_bias_sim": data.get("galaxy_bias", np.nan),
             "beta_rsd": data.get("beta_rsd", np.nan),
+            # Files written before 2026-09-23 always used the multiplicative
+            # form, which also scaled the catalogue field's shot noise.
+            "rsd_method": data.get_str("rsd_method", "kaiser_multiplicative"),
             "n_halos_total": data.n_halos_total,
             "halo_sampling_factor": data.halo_sampling_factor,
         },
@@ -1360,8 +1461,12 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         help="cap on halos loaded from the catalogue, uniformly strided "
              "(default: 0 = all). Lower this if memory is tight.",
     )
-    parser.add_argument("--m-uv-bright", type=float, default=-22.0,
-                        help="bright-end Euclid magnitude cut (default: -22)")
+    parser.add_argument(
+        "--m-uv-bright", type=float, default=None,
+        help="bright-end Euclid magnitude cut (default: the simulation's own "
+             "M_UV_bright, from the HDF5 or its run manifest; -22 for files "
+             "that record it nowhere)",
+    )
     parser.add_argument(
         "--galaxy-weighting", choices=analysis.GALAXY_WEIGHTING_MODES,
         default="number",
@@ -1574,6 +1679,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         log(f"  Halos    : {data.n_halos_total:,} in file, "
             f"{data.halo_masses.shape[0]:,} loaded "
             f"(1/{data.halo_sampling_factor:.0f} sampling)", quiet)
+
+        # The bright cut must match the simulation's, or the Euclid window can
+        # be empty (faint limit -22 since 2026-09).  Only checked when the
+        # catalogue is loaded, since nothing else selects on it.
+        if data.has_halo_catalog:
+            args.m_uv_bright, m_uv_source = resolve_m_uv_bright(data, args.m_uv_bright)
+            log(f"  M_UV bright cut : {args.m_uv_bright:g} ({m_uv_source})", quiet)
+        elif args.m_uv_bright is None:
+            args.m_uv_bright = LEGACY_M_UV_BRIGHT
 
         # ── Stage 2 ───────────────────────────────────────────────────────
         # The estimator follows the stored simulation unless overridden: a

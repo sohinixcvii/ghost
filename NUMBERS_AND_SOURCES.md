@@ -81,7 +81,7 @@ supplied reference list; it is flagged rather than assigned a guessed citation.
 | Formula | Expression | Where | Source |
 |---|---|---|---|
 | AB magnitude ↔ luminosity | `M_AB = −2.5 log10(L_ν) + 51.60` | `conversions.Muv_to_Luv()`, `Luv_to_Muv()` | **Source not yet confirmed** — not on the supplied list |
-| Kaiser RSD boost | `δ_gal^(s)(k) = (1 + βμ²) δ_gal(k)`, `β = f/b` | `run_simulation.py` §5 | **Source not yet confirmed** — attributed to Kaiser (1987) in the inline comment, not on the supplied list |
+| Kaiser RSD | additive `δ_gal^(s)(k) = δ_gal(k) + f μ² δ_m(k)` for catalogue fields (`analysis.kaiser_rsd_from_matter`, since 2026-09-23); multiplicative `(1 + βμ²) δ_gal(k)`, `β = f/b`, for `lightcone_sfr` | `run_simulation.py` §5 | **Source not yet confirmed** — attributed to Kaiser (1987) in the inline comment, not on the supplied list |
 | Luminosity-weighted overdensity | `δ_gal,L = Σ L_UV / ⟨Σ L_UV⟩ − 1` | `analysis.galaxy_overdensity_from_catalogue(weighting="luminosity")` | Internal to pipeline — consumes the Madau & Dickinson (2014) `κ_UV` conversion |
 | Number-weighted overdensity | `δ_gal = N / ⟨N⟩ − 1` | `analysis.galaxy_overdensity_from_catalogue(weighting="number")` | Internal to pipeline |
 | UV-to-SFR | `L_UV = SFR / κ_UV` | `conversions.sfr_to_Luv()` | Madau & Dickinson (2014), ApJ |

@@ -7,6 +7,71 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+<!-- ─── Bright-end Euclid cut follows the simulation, 2026-11-26 ──────── -->
+
+### Fixed
+
+- **`--m-uv-bright` defaulted to −22, an empty window for current runs.**
+  Since the September switch to −26 < M_UV < −22, the faint limit read from
+  the HDF5 equals that default, so a run without `--m-uv-bright -26` selected
+  no galaxies.
+  - `run_pipeline.py` now resolves the cut, and logs where it came from, in
+    this order: the flag; the new `M_UV_bright` HDF5 attribute; the run
+    manifest's `parameters.M_UV_bright` (its stored path, then
+    `runs/sim_<run_id>.json` beside the HDF5, which covers the 2026-09-01
+    production file); and finally −22 for pre-September files
+    (`LEGACY_M_UV_BRIGHT`).
+  - A cut that is not brighter than `M_UV_limit` is now an error instead of
+    an empty sample.
+  - `run_simulation.py` writes `M_UV_bright` to the HDF5.
+  - **Tests:** seven in `tests/test_pipeline.py`.
+
+### Documented
+
+- **NEB = 1 is correct under the taper.** The 2026-11-26 audit suspected
+  that the tapered sub-band estimator needed the Blackman-Harris NEB (~2) in
+  the physical noise model. A white-noise test shows it does not: the
+  estimator divides by ⟨w²⟩, so the noise level per mode is unchanged with or
+  without the taper (new test in `tests/test_analysis.py`). Adding the NEB
+  would double-count it. The real side effect, correlated modes inflating
+  the mode-weighted SNR by up to ~1.3×, is recorded as `TODO.md` P1.10.
+
+<!-- ─── Kaiser RSD no longer scales the shot noise, 2026-09-23 ────────── -->
+
+### Fixed
+
+- **The Kaiser step inflated the galaxy shot noise** (`TODO.md` P1.6).
+  `run_simulation.py` §5 applied RSD as (1 + βμ²) δ_gal. A field counted
+  from the catalogue is δ_gal = b δ_m + ε, with ε Poisson noise of power 1/n̄,
+  so the product scaled the noise too. The shot noise became
+  ⟨(1+βμ²)²⟩/n̄ = 1.111/n̄ ≈ 6 050 Mpc³ (β = 0.159), anisotropic and reaching
+  1.34× at μ = 1, while the budget assumed 1/n̄ = 5 446 Mpc³. RSD displaces
+  galaxies without changing their number, so the discreteness noise should
+  not change. Only the velocity term, f μ² δ_m, is added.
+  - **New `analysis.kaiser_rsd_from_matter(δ_gal, δ_m, f, ...)`** computes
+    δ_gal + f μ² δ_m. It needs no bias, so the Sheth-Tormen b_g (P1.8) no
+    longer enters the RSD of catalogue fields.
+  - **Where δ_m comes from:** for `number`/`luminosity` fields,
+    `run_simulation.py` reads the z_obs `PerturbedField` density before
+    freeing the initial conditions. That is the density the halos were
+    perturbed with, and the lightcone has already cached it. It takes the
+    same first-N_z slab as the halo deposit, tiling periodically (with a
+    warning) only when a reduced configuration makes L_los deeper than the
+    box. The synthetic fallback uses its own density field.
+  - **`lightcone_sfr` is unchanged:** it is a smooth field with no
+    discreteness term, so it keeps the multiplicative form.
+  - **Recorded:** the new HDF5 attribute and manifest field `rsd_method`
+    (`kaiser_additive` / `kaiser_multiplicative`) is reported in the
+    pipeline summary. Older files report `kaiser_multiplicative`.
+  - **Verified:** the real 21cmFAST `run_pipeline.py --smoke-test --sim
+    force` passes. Five tests in `tests/test_analysis.py` show the two forms
+    agree on a noiseless field, that pure shot noise is untouched, that the
+    multiplicative form inflates white noise by the predicted
+    1 + 2β/3 + β²/5 while the additive form does not, that μ = 0 modes and
+    the mean are preserved, and that mismatched grids are rejected. One
+    pipeline test covers the summary field.
+  - **Needs `--sim force`** to reach the stored 2026-09-01 file.
+
 <!-- ─── Galaxy shot noise counted once, 2026-09-23 ───────────────────── -->
 
 ### Fixed
@@ -82,7 +147,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - P1.5: galaxy shot noise enters σ_× twice now that δ_gal is a count field
   (fixed the same day, entry above).
 - P1.6: the analytic Kaiser step also multiplies the Poisson noise
-  (×1.111).
+  (×1.111). Fixed the same day (entry above).
 - P1.7: the photo-z kernel is evaluated at bin centres.
 
 All three are negligible at σ_z = 0.256 and matter for small-σ_z sweeps.

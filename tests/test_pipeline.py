@@ -317,6 +317,19 @@ def test_other_galaxy_fields_keep_the_historical_budget(workspace, weighting) ->
         assert json.load(f)["uncertainty_budget"]["galaxy_shot_noise_subtracted"] is False
 
 
+def test_summary_reports_the_rsd_method(workspace) -> None:
+    """Older files report the multiplicative form; newer ones their own."""
+    assert run_pipeline.main(base_args(workspace, "--plots", "none")) == 0
+    with open(workspace["summary"]) as f:
+        assert json.load(f)["simulation"]["rsd_method"] == "kaiser_multiplicative"
+
+    with h5py.File(workspace["data"], "a") as f:
+        f.attrs["rsd_method"] = "kaiser_additive"
+    assert run_pipeline.main(base_args(workspace, "--plots", "none")) == 0
+    with open(workspace["summary"]) as f:
+        assert json.load(f)["simulation"]["rsd_method"] == "kaiser_additive"
+
+
 def test_wedge_buffer_override_shrinks_the_usable_region(workspace) -> None:
     """A larger ``--wedge-buffer`` leaves strictly fewer usable modes."""
     assert run_pipeline.main(
@@ -670,3 +683,81 @@ def test_figure_numbering_is_independent_of_which_groups_run() -> None:
     assert run_pipeline.figure_filename("lightcone_fields") == (
         "fig01_lightcone_fields"
     )
+
+
+# ── Bright-end Euclid cut follows the simulation ──────────────────────────
+
+def _summary_bright_cut(workspace, *extra: str) -> float:
+    assert run_pipeline.main(base_args(workspace, "--plots", "none", *extra)) == 0
+    with open(workspace["summary"]) as f:
+        return json.load(f)["euclid_selection"]["M_UV_bright"]
+
+
+def test_bright_cut_defaults_to_legacy_for_old_files(workspace) -> None:
+    """A file recording the cut nowhere is pre-2026-09, simulated at -22/-18."""
+    assert _summary_bright_cut(workspace) == pytest.approx(-22.0)
+
+
+def test_bright_cut_is_read_from_the_hdf5(workspace) -> None:
+    import h5py
+
+    with h5py.File(workspace["data"], "a") as f:
+        f.attrs["M_UV_bright"] = -24.0
+    assert _summary_bright_cut(workspace) == pytest.approx(-24.0)
+
+
+def test_bright_cut_override_wins_over_the_hdf5(workspace) -> None:
+    import h5py
+
+    with h5py.File(workspace["data"], "a") as f:
+        f.attrs["M_UV_bright"] = -24.0
+    assert _summary_bright_cut(workspace, "--m-uv-bright", "-23") == pytest.approx(-23.0)
+
+
+def test_bright_cut_falls_back_to_the_stored_manifest_path(workspace, tmp_path) -> None:
+    """Files written before the attribute existed still have their manifest."""
+    import h5py
+
+    manifest = tmp_path / "elsewhere" / "sim_20260901_155921.json"
+    manifest.parent.mkdir()
+    manifest.write_text(json.dumps({"parameters": {"M_UV_bright": -23.5}}))
+    with h5py.File(workspace["data"], "a") as f:
+        f.attrs["run_id"] = "20260901_155921"
+        f.attrs["run_manifest"] = str(manifest)
+    assert _summary_bright_cut(workspace) == pytest.approx(-23.5)
+
+
+def test_bright_cut_finds_the_manifest_beside_the_data(workspace) -> None:
+    """The stored path is absolute on the cluster; runs/ beside the HDF5 is tried next."""
+    import h5py
+    import os
+
+    runs = os.path.join(os.path.dirname(workspace["data"]), "runs")
+    os.makedirs(runs, exist_ok=True)
+    with open(os.path.join(runs, "sim_20260901_155921.json"), "w") as f:
+        json.dump({"parameters": {"M_UV_bright": -23.0}}, f)
+    with h5py.File(workspace["data"], "a") as f:
+        f.attrs["run_id"] = "20260901_155921"
+        f.attrs["run_manifest"] = "/nvme2/does/not/exist/sim_20260901_155921.json"
+    assert _summary_bright_cut(workspace) == pytest.approx(-23.0)
+
+
+def test_empty_euclid_window_is_an_error_not_an_empty_sample(workspace, capsys) -> None:
+    """Faint limit -22 with no recorded bright cut used to select nobody silently."""
+    import h5py
+
+    with h5py.File(workspace["data"], "a") as f:
+        f.attrs["M_UV_limit"] = -22.0
+    assert run_pipeline.main(base_args(workspace, "--plots", "none")) == 1
+    captured = capsys.readouterr()
+    assert "Euclid window is empty" in captured.err + captured.out
+
+
+def test_resolve_m_uv_bright_reports_its_source(workspace) -> None:
+    from src.dataio import load_simulation
+
+    data = load_simulation(workspace["data"], load_halos=False)
+    assert run_pipeline.resolve_m_uv_bright(data) == (-22.0, "legacy default")
+    assert run_pipeline.resolve_m_uv_bright(data, -25.0) == (-25.0, "--m-uv-bright")
+    with pytest.raises(ValueError, match="empty"):
+        run_pipeline.resolve_m_uv_bright(data, -10.0)

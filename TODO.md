@@ -7,7 +7,7 @@ verify the fix.
 **Last updated:** 2026-09-23
 
 > **Context:** the pipeline plumbing (`run_pipeline.py`, `src/analysis.py`,
-> `src/figures.py`, `src/dataio.py`, `tests/`) is complete and tested (390
+> `src/figures.py`, `src/dataio.py`, `tests/`) is complete and tested (396
 > tests). The first production lightcone ran on 2026-09-01 (run
 > `20260901_155921`). What remains is science. See `CHANGELOG.md` for what
 > has already been fixed, `docs/HPC.md` §10 for the current numbers, and
@@ -369,7 +369,18 @@ at small σ_z, which is exactly the regime the σ_z sweep explores.
   `compute_uncertainty_budget`, which is where W is known.
 - **Detail:** `docs/galaxy_power_and_snr.md` §4.1
 
-### P1.6 The Kaiser factor is applied to the Poisson noise (found 2026-09-23)
+### P1.6 The Kaiser factor is applied to the Poisson noise (found 2026-09-23) — ✅ fixed (2026-09-23)
+
+> **Fixed:** catalogue fields (`number`, `luminosity`) and the synthetic
+> fallback now use the additive Kaiser form δ_gal + f μ² δ_m
+> (`analysis.kaiser_rsd_from_matter`). δ_m is the z_obs `PerturbedField`
+> density on the same slab, so the shot noise stays at 1/n̄ and no bias
+> enters. `lightcone_sfr` keeps the multiplicative form. The form used is
+> stored as the `rsd_method` attribute and in the summary.
+> - **Verification:** the real 21cmFAST `--smoke-test` passes, and six tests
+>   were added.
+> - **Needs `--sim force`:** the 2026-09-01 HDF5 still has the inflated
+>   shot noise.
 
 `run_simulation.py` §5 multiplies the stored count-based `galaxy_overdensity`
 by (1 + βμ²), which also multiplies its shot noise, by 1.111 on average
@@ -398,6 +409,22 @@ P4 "measure bias from the field" item. `docs/galaxy_power_and_snr.md` §2.
 the line of sight, while the 21 cm lightcone does. A consistent treatment
 needs per-node catalogues interpolated onto the lightcone (`docs/HPC.md`
 §11.15).
+
+### P1.10 Mode weighting ignores the taper's mode correlation (found 2026-11-26)
+
+- **Problem:** the Blackman-Harris taper correlates neighbouring `k_parallel`
+  modes, but `cross_power_snr` still takes `dN = mode_counts / 2` as
+  independent. A white-noise Monte Carlo on a 62-slice band with 8 log bins
+  gives a per-bin power variance 1.7× the untapered value. The mode-weighted
+  SNR is therefore high by up to ~√1.7 ≈ 1.3 under `--estimator lightcone`.
+- **Not a noise-level error:** the estimator divides by ⟨w²⟩, so the
+  white-noise power per mode is unchanged, and `NOISE_EQUIVALENT_BANDWIDTH = 1`
+  is correct (`tests/test_analysis.py::test_tapered_estimator_preserves_the_white_noise_level`).
+- **Fix options (a methods choice):** divide `dN` by a per-bin effective
+  correlation factor measured by Monte Carlo for the band's window and
+  binning, or use the analytic Σ|ρ_Δ|² of the window. Either way, the
+  factor depends on how many `k_parallel` modes each bin spans.
+- **Impact today:** negligible next to the photo-z suppression (SNR ≈ 10⁻³⁸).
 
 ---
 

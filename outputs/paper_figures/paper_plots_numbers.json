@@ -1,0 +1,201 @@
+{
+ "fiducial": {
+  "sigma_z": 0.256,
+  "wedge_buffer": 0.0677,
+  "n_bar": 0.00011754918981481481,
+  "z_eff": [
+   6.652499722729071,
+   6.9779912964271995,
+   7.324617003688173
+  ],
+  "snr_per_band": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "snr_combined": 0.0
+ },
+ "x_HI_per_band": [
+  0.05895160511136055,
+  0.13846302032470703,
+  0.2116754651069641
+ ],
+ "fig1_lightcone_slices": {
+  "n_selected_box": 13,
+  "n_selected_in_lightcone": 13,
+  "per_cell": 0.00012751098556183302,
+  "per_cell_full_box_count": 0.00012751098556183302,
+  "galaxy_weighting": "number"
+ },
+ "fig2_galaxy_selection_bias": {
+  "n_selected": 13,
+  "mean_bias": 6.288610635176534,
+  "bias_min": 4.916067963931844,
+  "bias_max": 7.2497351563077235,
+  "analytic_bias": 7.34177628902375,
+  "stored_bias": 6.288610635176534
+ },
+ "fig3_hera_noise_model": {
+  "k_cut": 0.12303325263697575,
+  "N_bl_per_uv_cell_on_analysis_grid": {
+   "0.0818": 61.39463601532567,
+   "0.1279": 10.008403361344538
+  },
+  "P_N_physical_range": [
+   3683.2525182388454,
+   685084.9683924252
+  ],
+  "P_N_flat": 3.7487855259550873
+ },
+ "fig4_survey_footprint": {
+  "overlap_deg2_schematic": 6188.22648346552
+ },
+ "fig5_wedge_vs_photoz": {
+  "lowest_kpar_in_window": {
+   "0.0677": 0.7503595523768486,
+   "0.02": 0.44894408512998846
+  },
+  "restored_bins_central": 1,
+  "W_at_lowest": {
+   "0.0677": 0.0,
+   "0.02": 0.0
+  },
+  "combined_snr_buffer_fid": 0.0,
+  "combined_snr_buffer_alt": 0.0,
+  "ratio": null
+ },
+ "fig6_foreground_tests": {
+  "amplitude": 10000.0,
+  "seed": 42,
+  "clean_snr": 0.0,
+  "cache_drift": 0.0,
+  "f_rem_sweep": [
+   {
+    "f_rem": 0.0,
+    "snr_contaminated": 0.0,
+    "snr_clean_signal": 0.0
+   },
+   {
+    "f_rem": 0.9,
+    "snr_contaminated": 0.0,
+    "snr_clean_signal": 0.0
+   },
+   {
+    "f_rem": 0.99,
+    "snr_contaminated": 0.0,
+    "snr_clean_signal": 0.0
+   },
+   {
+    "f_rem": 0.999,
+    "snr_contaminated": 0.0,
+    "snr_clean_signal": 0.0
+   },
+   {
+    "f_rem": 0.9999,
+    "snr_contaminated": 0.0,
+    "snr_clean_signal": 0.0
+   },
+   {
+    "f_rem": 0.99999,
+    "snr_contaminated": 0.0,
+    "snr_clean_signal": 0.0
+   },
+   {
+    "f_rem": 0.999999,
+    "snr_contaminated": 0.0,
+    "snr_clean_signal": 0.0
+   }
+  ],
+  "P21_inflation_bare_lowest_highest": [
+   33001227.837402042,
+   117103.93083900627
+  ],
+  "P21_inflation_tapered_lowest_highest": [
+   894505561.4352223,
+   1.0348458469984971
+  ],
+  "spurious_median_in_window": 0.24532441056446855
+ },
+ "fig8_uncertainty_budget_snr": {
+  "z_eff": 6.9779912964271995,
+  "radial_smearing_Mpc": 89.95712677830649,
+  "dominant_term_counts_in_window": {
+   "$P_{N,21}/\\bar n$ (noise $\\times$ noise)": 2
+  },
+  "largest_snr_bin_k": null,
+  "largest_snr_bin_W": null
+ },
+ "fig9_diagonal_slices": {
+  "k_sign_diagonal": 1.0611102388654774,
+  "k_sign_spherical": 1.2121235918665512,
+  "sign_changes_diagonal": [
+   [
+    1.0611102388654774,
+    "neg->pos"
+   ]
+  ],
+  "sign_changes_spherical": [
+   [
+    1.2121235918665512,
+    "neg->pos"
+   ],
+   [
+    1.5740636951081495,
+    "pos->neg"
+   ],
+   [
+    1.7161416012443278,
+    "neg->pos"
+   ]
+  ],
+  "diagonal_bins_outside_wedge": 0,
+  "diagonal_bins": 7
+ },
+ "fig10_photoz_snr": {
+  "combined_snr_at_marks": {
+   "spectroscopic": 0.0010278580330448663,
+   "Euclid requirement": 0.0,
+   "this run ($\\sigma_z = 0.256$)": 0.0,
+   "paper text ($\\sigma_z = 0.45$)": 0.0
+  },
+  "sigma_z_frac_for_5sigma": null
+ },
+ "fig11_redshift_evolution": {
+  "z_eff": [
+   6.652499722729071,
+   6.9779912964271995,
+   7.324617003688173
+  ],
+  "snr_per_band": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "x_HI": [
+   0.05895160511136055,
+   0.13846302032470703,
+   0.2116754651069641
+  ],
+  "k_sign_spherical_per_band": [
+   0.3548937137091641,
+   1.2121235918665512,
+   1.8956366882714633
+  ]
+ },
+ "fig12_survey_scaling": {
+  "snr_at_N_patch": {
+   "200": 0.0,
+   "500": 0.0
+  },
+  "snr_t_obs_ratio_max_over_min": null,
+  "t_hours_range": [
+   100.0,
+   20000.0
+  ]
+ },
+ "run": {
+  "run_dir": "/Users/user/Documents/Codes/PhD_project2/ghost/outputs/smoke_test",
+  "run_id": "20261126_143140",
+  "generated": "2026-11-26 17:17:27"
+ }
+}

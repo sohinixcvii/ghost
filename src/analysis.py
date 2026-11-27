@@ -1200,9 +1200,16 @@ HERA_APERTURE_EFFICIENCY = 0.65
 #: counts the two orthogonal polarizations".
 N_POLARISATIONS = 2
 
-#: Noise-equivalent bandwidth of the line-of-sight taper.  Exactly 1 for no
-#: taper, which is what `compute_cylindrical_cross_power` applies.
-#: Parsons (2017) Eq. 12, ``WINDOW = 'none'``.
+#: Noise-equivalent bandwidth factor in Parsons (2017) Eq. 12.  It is 1 for
+#: every estimator here, including the Blackman-Harris-tapered sub-band one
+#: (whose NEB as a window is ~2.0 bins).  Parsons' NEB corrects a delay
+#: spectrum normalised by the *untapered* bandwidth.
+#: `compute_cylindrical_cross_power` instead divides tapered power by <w^2>,
+#: which leaves the white-noise level per mode unchanged: P = sigma^2 V_cell
+#: with or without the taper (tests/test_analysis.py).  Putting the window's
+#: NEB in here as well would double-count it.  What the taper does change is
+#: the correlation between neighbouring k_parallel modes; see the
+#: mode-weighting note in `cross_power_snr`.
 NOISE_EQUIVALENT_BANDWIDTH = 1.0
 
 
@@ -1472,7 +1479,9 @@ def hera_thermal_noise_power_physical(
     n_polarisations : int, optional
         Orthogonal polarisations combined.
     noise_equivalent_bandwidth : float, optional
-        NEB of the line-of-sight taper; 1 for no taper.
+        Parsons (2017) Eq. 12 NEB factor.  1 for this pipeline's estimators,
+        tapered or not, because they normalise tapered power by ``<w²>``
+        (see :data:`NOISE_EQUIVALENT_BANDWIDTH`).
     **kwargs
         Forwarded to :func:`hera_beam_solid_angles` and
         :func:`hera_baseline_counts` (``aperture_efficiency``,
@@ -1683,8 +1692,18 @@ def cross_power_snr(
     of a real field is Hermitian, so half its cells are redundant.  Checked
     numerically against Eq. 18 on the fiducial grid, the two agree to a
     median 4.7 %.  Leaving ``mode_counts`` unset omits the weighting and
-    under-reports the total SNR by roughly an order of magnitude — see
-    ``docs/uncertainty_budget.md`` §6.5.
+    under-reports the total SNR by the weight of the bins that dominate it.
+    That was ~10x on the 2026-08 smoke-test grid and exactly 2x in run
+    20260901_155921, where the total sits in 8-mode bins at the wedge edge.
+    See ``docs/uncertainty_budget.md`` §6.5.
+
+    **Tapered estimator.**  The Blackman-Harris taper correlates neighbouring
+    ``k_parallel`` modes, so ``mode_counts / 2`` overstates the independent
+    modes in a bin that spans several of them.  A white-noise Monte Carlo on a
+    62-slice band with 8 log bins gives a per-bin power variance 1.7x the
+    untapered value, so the mode-weighted SNR is high by up to ~sqrt(1.7) =
+    1.3.  This is not corrected (``TODO.md`` P1.10).  The per-mode noise *level* is
+    unaffected (see :data:`NOISE_EQUIVALENT_BANDWIDTH`).
     """
     sigma_21cm = np.abs(P_21cm_auto) + P_noise_21cm
     sigma_galaxy = np.abs(P_galaxy_observed) + P_noise_galaxy
@@ -2388,6 +2407,92 @@ def effective_galaxy_bias(
         log10_selected_mass_h=log10_selected_mass_h,
         n_selected=selection.n_selected,
     )
+
+
+# ===========================================================================
+# 8b  Kaiser redshift-space distortions
+# ===========================================================================
+
+def kaiser_rsd_from_matter(
+    delta_gal: np.ndarray,
+    delta_matter: np.ndarray,
+    growth_rate: float,
+    cell_size_perp: float,
+    cell_size_los: float,
+) -> np.ndarray:
+    """
+    Linear (Kaiser 1987) redshift-space distortion of a galaxy field.
+
+    ``δ_g^s(k) = δ_g(k) + f μ² δ_m(k)``, with ``μ = k_∥/|k|`` and the line of
+    sight along the last axis.
+
+    This is the additive form of the Kaiser formula.  It differs from the
+    multiplicative ``(1 + β μ²) δ_g`` with ``β = f/b`` only in what happens
+    to the part of ``δ_g`` that is **not** ``b δ_m``.  For a field sampled
+    from a discrete catalogue that part is the Poisson noise ``ε``, and the
+    multiplicative form scales it as well, turning the shot noise ``1/n̄``
+    into ``⟨(1 + β μ²)²⟩/n̄``.  Physically, RSD displaces galaxies without
+    creating or destroying any, so the discreteness noise is unchanged.  The
+    velocity term is sourced by the matter, which is what this form adds::
+
+        P^s = (b + f μ²)² P_m + 1/n̄      (additive, this function)
+        P^s = (b + f μ²)² P_m + (1 + β μ²)²/n̄   (multiplicative)
+
+    It also needs no bias: whatever bias ``δ_g`` actually has, the RSD
+    term is ``f μ² δ_m``.  When ``δ_g = b δ_m`` exactly, the two forms agree.
+
+    Parameters
+    ----------
+    delta_gal : ndarray
+        Galaxy overdensity, shape ``(N, N, N_los)``, in real space.
+    delta_matter : ndarray
+        Matter overdensity on the same grid and at the same positions.
+    growth_rate : float
+        Linear growth rate ``f = d ln D / d ln a``.
+    cell_size_perp, cell_size_los : float
+        Transverse and line-of-sight cell sizes [Mpc].
+
+    Returns
+    -------
+    ndarray
+        Redshift-space galaxy overdensity, same shape and mean as
+        ``delta_gal``.
+
+    Raises
+    ------
+    ValueError
+        If the two fields have different shapes.
+
+    Notes
+    -----
+    Like the Kaiser step it replaces, this uses the FFT on a slab that is not
+    periodic along the line of sight.  The ``k = 0`` mode has ``μ = 0`` and
+    is left untouched, so the mean of ``delta_gal`` is preserved exactly.
+    """
+    delta_gal = np.asarray(delta_gal, dtype=float)
+    delta_matter = np.asarray(delta_matter, dtype=float)
+    if delta_gal.shape != delta_matter.shape:
+        raise ValueError(
+            f"galaxy and matter fields differ in shape: "
+            f"{delta_gal.shape} vs {delta_matter.shape}"
+        )
+
+    n_x, n_y, n_los = delta_gal.shape
+    kx = np.fft.fftfreq(n_x, d=cell_size_perp) * 2 * np.pi
+    ky = np.fft.fftfreq(n_y, d=cell_size_perp) * 2 * np.pi
+    kz = np.fft.rfftfreq(n_los, d=cell_size_los) * 2 * np.pi
+
+    # Broadcast rather than meshgrid: three full k-grids would triple the
+    # memory at production size for no benefit.
+    kz2 = kz[np.newaxis, np.newaxis, :] ** 2
+    k2 = kx[:, np.newaxis, np.newaxis] ** 2 + ky[np.newaxis, :, np.newaxis] ** 2 + kz2
+    mu2 = np.divide(kz2, k2, out=np.zeros_like(k2), where=k2 > 0)
+
+    rsd_term = np.fft.irfftn(
+        growth_rate * mu2 * np.fft.rfftn(delta_matter),
+        s=delta_gal.shape,
+    )
+    return delta_gal + rsd_term
 
 
 # ===========================================================================

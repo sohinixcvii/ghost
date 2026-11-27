@@ -7,7 +7,10 @@ and every known inconsistency between what the code computes and what the
 stored output contains.
 
 **Verified:** 2026-08-12, against commit `2c55f98` (branch `test/methods`).
-Test suite: **76 passed** (`conda run -n 21cmfast pytest tests/ -q`).
+Test suite then: **76 passed** (`conda run -n 21cmfast pytest tests/ -q`).
+§4.7, §4.8, §10.1 and §13 were re-checked against the code on 2026-11-26
+(**396 passed**). Sections not marked otherwise still describe the 2026-08-12
+smoke-test configuration.
 
 **Companion documents.**
 [`uncertainty_budget.md`](uncertainty_budget.md) is the dedicated reference for
@@ -26,6 +29,13 @@ re-run.
 ---
 
 ## 0. TL;DR — what one HPC run is
+
+> **Historical (2026-08-12 smoke test).** The current configuration is a
+> 486.33 Mpc / 256² box over $z = 6.5$–7.5 ($N_z = 186$), the `lightcone`
+> estimator in three ~8 MHz sub-bands, $\sigma_z = 0.256$, a Euclid window
+> $-26 < M_\mathrm{UV} < -22$, a count-based `number` galaxy field, and the
+> additive Kaiser form. It writes 20 figures. Production numbers are in §10.1
+> and parameters in §13.2.
 
 One command, `bash submit_job.sh --sim force`, runs a 21cmFAST v4.1.1
 lightcone in a **256 Mpc box on a 128³ grid** over a **deliberately narrow
@@ -121,7 +131,7 @@ What it does, in order:
 | `--format` | `png` | `png`, `pdf`, `svg` |
 | `--dpi` | `200` | applied via `figures.apply_plot_style(dpi)` |
 | `--max-halos` | `0` (= all) | uniform stride subsampling of the catalogue; number densities rescaled by `halo_sampling_factor` |
-| `--m-uv-bright` | `-22.0` | bright-end Euclid magnitude cut |
+| `--m-uv-bright` | the simulation's `M_UV_bright` | bright-end Euclid magnitude cut (`-22.0` in the 2026-08-12 code) |
 | `--sigma-z` | HDF5 attr (0.45) | absolute photo-$z$ uncertainty $\sigma_z$ — **not** $\sigma_z/(1+z)$ |
 | `--wedge-buffer` | HDF5 attr (0.0677) | foreground-wedge margin [Mpc⁻¹] |
 | `--integration-time` | HDF5 attr (3.6 × 10⁶) | HERA integration time [s] |
@@ -398,9 +408,23 @@ $b_g = 33.39$; that path is gone (see [`project_update.md`](project_update.md)
 | $\beta = f / b_g$ | **0.21030** |
 | Max boost $(1+\beta)$ at $\mu = 1$ | **1.210×** |
 
-Applied in Fourier space, $\delta^s_\mathrm{gal}(\mathbf{k}) =
-(1 + \beta\mu^2)\,\delta_\mathrm{gal}(\mathbf{k})$, on a **non-cubic** $k$-grid:
-transverse spacing 2.0 Mpc, LOS spacing `dz_cell = L_los / N_z` (§11.1).
+Applied in Fourier space on a **non-cubic** $k$-grid (transverse spacing
+`cell_size`, LOS spacing `dz_cell = L_los / N_z`), in one of two forms. The form
+used is recorded as the `rsd_method` attribute.
+
+| `rsd_method` | Form | Used for |
+|---|---|---|
+| `kaiser_additive` (since 2026-09-23) | $\delta^s_\mathrm{gal} = \delta_\mathrm{gal} + f\mu^2\delta_m$, with $\delta_m$ the z_obs `PerturbedField` density on the same slab (`analysis.kaiser_rsd_from_matter`) | catalogue fields (`number`, `luminosity`) and the synthetic fallback |
+| `kaiser_multiplicative` | $\delta^s_\mathrm{gal} = (1 + \beta\mu^2)\,\delta_\mathrm{gal}$ | the smooth `lightcone_sfr` field, and every file written before 2026-09-23 |
+
+The two agree for a noiseless field $\delta_\mathrm{gal} = b\,\delta_m$. For a
+field counted from a catalogue, the multiplicative form also scales the
+Poisson noise, giving a shot noise of $\langle(1+\beta\mu^2)^2\rangle/\bar n$
+instead of $1/\bar n$ (§11.16). The additive form needs no bias, so the table
+values of $\beta$ above only describe the `lightcone_sfr` path. They are the
+2026-08-12 values ($b_g = 4.744$). The production run has $b_g = 6.281$,
+$\beta = 0.1588$, and a maximum boost of 1.159× (§10.1). `beta_rsd` is still
+computed and stored under the additive form, for reference only.
 
 ### 4.8 HDF5 written (§6)
 
@@ -419,15 +443,34 @@ transverse spacing 2.0 Mpc, LOS spacing `dz_cell = L_los / N_z` (§11.1).
 | `halo_catalog/stellar_masses` | (114291212,) | float32 | M☉ |
 | `halo_catalog/sfr` | (114291212,) | float32 | M☉ yr⁻¹ |
 
-**Root attributes written by the current code** (34; `galaxy_bias_hmf_analytic`
-only when the analytic cross-check succeeds): `HII_DIM`, `DIM`,
-`BOX_LEN`, `N_z`, `L_los`, `cell_size`, `hires_cell_size`, `M_cell_hires`,
-`M_cell_lores`, `sampler_min_mass`, `z_min`, `z_max`, `z_obs`, `galaxy_bias`,
-`galaxy_bias_method`, `galaxy_bias_hmf_analytic`, `t_STAR`, `sfr_timescale_yr`,
-`beta_rsd`, `mean_galaxy_density`, `photoz_uncertainty`, `M_UV_limit`,
-`OMEGA_M_0`, `HUBBLE_CONSTANT`, `SPEED_OF_LIGHT_KMS`, `SPEED_OF_LIGHT_MPS`,
-`F_21_MHZ`, `F_21_HZ`, `HERA_DISH_DIAMETER`, `integration_time`, `bandwidth`,
-`wedge_buffer`, `n_bins_perp`, `n_bins_parallel`.
+The shapes above are the 2026-08-12 smoke-test file. The production run is
+(256, 256, 186) with 359,613,531 halos.
+
+**Root attributes written by the current code** (53; `galaxy_bias_hmf_analytic`
+only when the analytic cross-check succeeds), re-checked 2026-11-26:
+
+- **Grid:** `HII_DIM`, `DIM`, `BOX_LEN`, `N_z`, `L_los`, `cell_size`,
+  `hires_cell_size`, `M_cell_hires`, `M_cell_lores`, `sampler_min_mass`.
+- **Redshifts:** `z_min`, `z_max`, `z_obs`.
+- **Galaxies and RSD:** `galaxy_bias`, `galaxy_bias_method`,
+  `galaxy_bias_hmf_analytic`, `t_STAR`, `sfr_timescale_yr`, `beta_rsd`,
+  `rsd_method` (since 2026-09-23, §4.7), `mean_galaxy_density`,
+  `galaxy_weighting`, `photoz_uncertainty`, `M_UV_limit`.
+- **Formalism:** `smoke_test`, `estimator`, `lightcone_sampling`,
+  `galaxy_mean_subtraction`.
+- **Survey footprint:** `survey_area_deg2`, `survey_z_central`, `survey_delta_z`,
+  `photoz_n_sigma`, `survey_z_min`, `survey_z_max`, `survey_los_depth`,
+  `survey_field`.
+- **Cosmology and constants:** `OMEGA_M_0`, `HUBBLE_CONSTANT`,
+  `SPEED_OF_LIGHT_KMS`, `SPEED_OF_LIGHT_MPS`, `F_21_MHZ`, `F_21_HZ`.
+- **Instrument, wedge and binning:** `HERA_DISH_DIAMETER`,
+  `integration_time`, `bandwidth`, `wedge_buffer`, `n_bins_perp`,
+  `n_bins_parallel`.
+- **Provenance:** `random_seed`, `n_threads`, `minimize_memory`, `run_id`,
+  `run_manifest`.
+
+`M_UV_bright` has been stored since 2026-11-26. The analysis stage defaults
+`--m-uv-bright` to it, or to the run manifest's value for older files (§13.3).
 
 ---
 
@@ -592,7 +635,7 @@ $\lceil\log_{10}M_\mathrm{max}\rceil + 0.5$ in $M_\odot/h$
 | `budget` | `uncertainty_budget`, `photoz_suppression` | no |
 | `bias` | `galaxy_bias` | yes |
 
-**18 figures total.**
+**18 figures in the 2026-08-12 code; 20 today** (`number_density` and `power_spectra_1d` were added; see `FIGURE_ORDER` in `run_pipeline.py`).
 
 The `euclid` group does not read the stored `galaxy_overdensity`. It rebuilds
 the field with `analysis.galaxy_overdensity_from_catalogue()` on
@@ -728,6 +771,12 @@ at commit `3955fb9` with `--estimator lightcone --noise-model physical
 | Large-scale $P_\times$ | −7.39 × 10⁴ mK Mpc³ → anti-correlated ✓ |
 | **SNR per band** | 1.3 × 10⁻⁴⁹ / 1.1 × 10⁻⁴³ / 2.4 × 10⁻³⁸ |
 | **Combined SNR** | **2.4 × 10⁻³⁸ σ** — no detection |
+
+> **Predates the 2026-09-23 fixes.** This file was written before P1.5 (shot
+> noise counted twice in σ_×) and P1.6 (Kaiser step scaling the shot noise by
+> 1.111). The P1.5 fix applies on re-analysis. P1.6 needs `--sim force`, and
+> this file reports `rsd_method = kaiser_multiplicative`. Neither moves the
+> SNR off ~10⁻⁴³ at σ_z = 0.256 (§11.16).
 
 **Why the SNR is effectively zero:** the wedge excludes every $k_\parallel$
 below 0.157 Mpc⁻¹, and the photo-$z$ kernel there is
@@ -1388,8 +1437,11 @@ consequences:
 - σ_gal = |P_gal W²| + 1/n̄ counted that shot noise twice at W → 1.
   **Fixed 2026-09-23** (`TODO.md` P1.5): count fields now use
   max(P_gal − 1/n̄, 0) W² + 1/n̄.
-- The analytic Kaiser step multiplies it by ⟨(1+βμ²)²⟩ = 1.111
-  (`TODO.md` P1.6).
+- The analytic Kaiser step multiplied it by ⟨(1+βμ²)²⟩ = 1.111.
+  **Fixed 2026-09-23** (`TODO.md` P1.6): catalogue fields now take the
+  additive δ_gal + f μ² δ_m, which leaves the shot noise at 1/n̄ (§4.7). This
+  takes effect on the next `--sim force`, because the 2026-09-01 HDF5 still
+  carries the multiplicative form.
 
 Both are negligible at σ_z = 0.256 and matter for small-σ_z sweeps.
 
@@ -1444,10 +1496,10 @@ set in one layer does not propagate backwards into an earlier one.
 
 | Layer | File | Controls | How to change it |
 |---|---|---|---|
-| 1. Scheduler | `submit_job.sh`, above line 25 | wall time, partition, cores, memory | edit the file (currently **empty** — see R1) |
-| 2. Job wrapper | `submit_job.sh:26–33` | conda env, driver script, email, log/output paths | env var at launch, or edit |
-| 3. Driver CLI | `run_pipeline.py:719–756` | staging, figures, catalogue subsampling, bright-end cut | command-line flag — no edit needed |
-| 4. Simulation config | `run_simulation.py:82–170` | grid, redshifts, cosmology, survey, instrument, wedge, binning | edit the file, then re-run with `--sim force` (§13.4) |
+| 1. Scheduler | `submit_job.sh`, above line 26 | wall time, partition, cores, memory | edit the file (currently **empty** — see R1) |
+| 2. Job wrapper | `submit_job.sh:26–29` | conda env, driver script, email, log/output paths | env var at launch, or edit |
+| 3. Driver CLI | `run_pipeline.py:1301–1470` | staging, figures, catalogue subsampling, bright-end cut, budget overrides, estimator | command-line flag — no edit needed |
+| 4. Simulation config | `run_simulation.py:149–508` | grid, redshifts, cosmology, survey, instrument, wedge, binning | edit the file, then re-run with `--sim force` (§13.4) |
 
 ### 13.1 Required before the first run on a new cluster
 
@@ -1456,10 +1508,10 @@ defaults describe the developer's own setup.
 
 | # | Requirement | Where to set it | Current value | What you must do |
 |---|---|---|---|---|
-| **R1** | SLURM directives | `submit_job.sh`, insert after line 24 (before `EMAIL_TO`) | **none present** | Add `#SBATCH --partition/--time/--account/--cpus-per-task/--mem`. Without them the script runs in the **foreground on whatever node invokes it** — on a login node that is a ~56 GB, multi-hour job in the wrong place. |
+| **R1** | SLURM directives | `submit_job.sh`, insert after line 1 (`#!/bin/bash`); `#SBATCH` lines must precede the first command | **none present** | Add `#SBATCH --partition/--time/--account/--cpus-per-task/--mem`. Without them the script runs in the **foreground on whatever node invokes it** — on a login node that is a ~56 GB, multi-hour job in the wrong place. |
 | **R2** | Conda environment name | `submit_job.sh:29` (`CONDA_ENV`), or `CONDA_ENV=... bash submit_job.sh` | `21cmfast` | The env must already exist and contain `py21cmfast` 4.1.1 — build it per [`INSTALL_21cmFASTv4.md`](INSTALL_21cmFASTv4.md). If `py21cmfast` is missing the run does **not** fail; it silently falls back to the synthetic lightcone (§4.3). |
-| **R3** | 21cmFAST cache directory | `run_simulation.py:275`, `run_lightcone(...)` — add `cache=p21c.OutputCache("<scratch>")`. **Not currently passed**, and `~/.21cmfast/config.toml`'s `direc` does **not** control it. | `generate_lightcone`'s default is `OutputCache(direc=Path('.'))` — i.e. the **current working directory**, hence the project root (`d1f8b93.../`) | Point it at scratch, or launch from a scratch cwd. It is **~56 GB** for the current smoke test (§8) and dominates the footprint; home-quota clusters (CSD3) abort mid-run without this. Verified against py21cmfast 4.1.1: `p21c.config['direc']` (here `~/21cmFAST-cache`) governs other entry points, **not** the lightcone driver. `compute_initial_conditions` / `determine_halo_catalog` / `perturb_halo_catalog` (§4.4) take no cache argument at all. |
-| **R4** | Output directory | `run_simulation.py:169` (`OUTPUT_DIR`), `run_pipeline.py` `--data/--products/--figdir/--summary` | `outputs/`, **relative to the working directory** | Must be writable and hold ~2.8 GB per run. Because it is relative, launching from a different cwd writes somewhere else. |
+| **R3** | 21cmFAST cache directory | `run_simulation.py:855`, `run_lightcone(...)` — add `cache=p21c.OutputCache("<scratch>")`. **Not currently passed**, and `~/.21cmfast/config.toml`'s `direc` does **not** control it. | `generate_lightcone`'s default is `OutputCache(direc=Path('.'))` — i.e. the **current working directory**, hence the project root (`d1f8b93.../`) | Point it at scratch, or launch from a scratch cwd. It was **~56 GB** for the old smoke-test slab (§8) and scales with the redshift range (§11.14) and dominates the footprint; home-quota clusters (CSD3) abort mid-run without this. Verified against py21cmfast 4.1.1: `p21c.config['direc']` (here `~/21cmFAST-cache`) governs other entry points, **not** the lightcone driver. `compute_initial_conditions` / `determine_halo_catalog` / `perturb_halo_catalog` (§4.4) take no cache argument at all. |
+| **R4** | Output directory | `run_simulation.py:503` (`OUTPUT_DIR`), `run_pipeline.py` `--data/--products/--figdir/--summary` | `outputs/`, **relative to the working directory** | Must be writable and hold ~2.8 GB per run. Because it is relative, launching from a different cwd writes somewhere else. |
 | **R5** | Notification address | `submit_job.sh:26` (`EMAIL_TO`) | hardcoded `sohinidutta97@gmail.com` | Change it, or the report goes to someone else. Requires `sendmail` on the compute node; if absent only the mail step fails — `EXIT_CODE` is captured before it, so the job still reports its true status. |
 | **R6** | Install-time cache redirection | environment, **before** `pip install`, not in this repo | — | `PIP_CACHE_DIR`, `XDG_CACHE_HOME` → scratch, or the build dies with `Errno 122: Disk quota exceeded` (§1). |
 | **R7** | Job name | `submit_job.sh:27` (`JOB_NAME`), or `JOB_NAME=... bash submit_job.sh` | `21cm_pipeline` | Only affects the log filename and the email subject. Safe to leave. |
@@ -1467,86 +1519,101 @@ defaults describe the developer's own setup.
 ### 13.2 Simulation parameters — `run_simulation.py`, config block
 
 The block is delimited by the `★ CONFIGURATION — ALL USER-ADJUSTABLE
-PARAMETERS ★` banner (lines 82–170). Everything below it derives from these.
+PARAMETERS ★` banner (lines 149–508). Everything below it derives from these.
+Line numbers re-checked 2026-11-26.
 
-**Grid**
+**Survey footprint and grid**
 
 | Parameter | Line | Value | Units | Constraint / consequence |
 |---|---|---|---|---|
-| `HII_DIM` | 92 | 128 | cells | Sets the transverse cell `BOX_LEN/HII_DIM`; keep it at 2 Mpc when changing `BOX_LEN`. Cost scales as `HII_DIM³`. |
-| `BOX_LEN` | 93 | 256.0 | Mpc | Sets the largest mode, $\Delta k_\perp = 2\pi/\mathrm{BOX\_LEN}$. See §11.9 for the 512 Mpc / 1 Gpc scaling. |
-| `DIM` | 94 | `3 × HII_DIM` = 384 | cells | The 3× ratio is the 21cmFAST convention; RAM per high-res array is `DIM³ × 4 B` (0.23 GB now, **13.5 GB** at `HII_DIM = 500`). |
+| `SURVEY_AREA_DEG2` | 163 | 10.0 | deg² | EDF-Fornax footprint. With `SURVEY_Z_CENTRAL` and the photo-z depth it sets `BOX_LEN` via `survey_area_to_box_size()`. |
+| `SURVEY_Z_CENTRAL` | 164 | 7.0 | — | Redshift at which the footprint is converted to a transverse size. |
+| `photoz_uncertainty` | 215 | 0.256 | — | **Absolute $\sigma_z$, not $\sigma_z/(1+z)$** (§11.8, §11.11). Also sets the footprint's LOS depth `SURVEY_DELTA_Z`. |
+| `PHOTOZ_N_SIGMA` | 228 | 1 | — | `SURVEY_DELTA_Z = 2 × PHOTOZ_N_SIGMA × σ_z` = 0.512. Used for box sizing only; the lightcone range is set separately (below). |
+| `HII_DIM` | 245 | **derived** → 256 | cells | `SIM_BOX.hii_dim`: 486.33 / 2.0 Mpc = 244, snapped up to a power of two. Do not hardcode. |
+| `BOX_LEN` | 246 | **derived** → 486.33 | Mpc | `SIM_BOX.box_len`. Sets the largest mode, $\Delta k_\perp = 2\pi/\mathrm{BOX\_LEN}$; the realised cell is 1.900 Mpc. See §11.9. |
+| `DIM` | 247 | **derived** → 768 | cells | `3 × HII_DIM`, the 21cmFAST convention. The IC file is 7.7 GB at this size (§13.5). |
+| `SAMPLER_MIN_MASS` | 284 | 2 × 10⁸ | M☉ | Halo sampler floor. At 1e8 the 486.33 Mpc box overflows the 32-bit halo index (§11.13). |
 
 **Redshift range**
 
 | Parameter | Line | Value | Constraint / consequence |
 |---|---|---|---|
-| `z_min` | 112 | 6.995 | **Gated.** Widening $\Delta z$ requires `TODO.md` §P0.1–P0.4 first; the estimator assumes LOS homogeneity (§11.2). Production target is 6.5 / 7.5. |
-| `z_max` | 113 | 7.005 | " |
-| `minimum_los_slices` | **216** — *outside* the config block, in §1 | 100 | Floor on `N_z`. It **binds** at the current $\Delta z$ (natural $N_z = 2$), which is what produces the 57× LOS oversampling. At $\Delta z = 1$ the natural 175 wins and this becomes idle. |
+| `z_center`, `z_width` | 315–316 | 7.0, 1 | → `z_min, z_max` = **6.5, 7.5** (lines 318–319), $L_\mathrm{LOS}$ = 353.3 Mpc, $N_z$ = 186. Widened 2026-09-01 (`TODO.md` P0.5). A range this wide needs `ESTIMATOR = "lightcone"`; a thin slab is only valid with `"coeval"`. |
+| `minimum_los_slices` | **584**, *outside* the config block, in §1 | 100 | Floor on `N_z`. Idle at $\Delta z = 1$ (the natural 186 wins); it bound at 100 on the old thin slab. |
 
 `z_obs`, `L_los`, `N_z`, `lc_redshifts`, `node_redshifts` are all **derived**
-(lines 200–225) — do not set them by hand.
+(lines 567–602). Do not set them by hand.
 
-**Euclid survey**
+**Euclid survey and galaxy field**
 
 | Parameter | Line | Value | Units | Constraint / consequence |
 |---|---|---|---|---|
-| `M_UV_limit` | 118 | −18 | AB mag | Faint-end cut. Written to HDF5 and re-read by `run_pipeline.py:399` as `M_UV_faint`. |
-| `M_UV_bright` | **492** — §4 of the script, *not* in the config block | −22 | AB mag | Bright-end cut for the **simulation-stage** bias. The analysis stage takes its own value from `--m-uv-bright` instead, so the two can silently disagree. Must be more negative than `M_UV_limit`. |
-| `photoz_uncertainty` | 125 | 0.45 | — | **Absolute $\sigma_z$, not $\sigma_z/(1+z)$** (§11.8). Entering the survey-quoted fractional value here understates $\sigma_r$ by $(1+z)$. |
-| `mean_galaxy_density` | 126 | 7.48 × 10⁻⁵ | `Mpc⁻³` | Consumed as $P_{N,\mathrm{gal}} = 1/\bar n$ and reported in Mpc³ (§5.4). **The $h³$ ambiguity flagged here is now resolved (§11.10):** no factor of $h^3$ is applied anywhere in the codebase, so the parameter is plain Mpc⁻³ and the old `h³ Mpc⁻³` label was inert. |
-| `galaxy_bias` | 131 | 8 | — | **Fallback only.** Overwritten by the catalogue estimator whenever a halo catalogue exists (§4.6); it is used only if both the catalogue and `hmf` paths fail. |
+| `M_UV_limit` (= `M_UV_faint`) | 325 | −22 | AB mag | Faint-end cut. Written to HDF5 and re-read by `run_pipeline.py:802` as `M_UV_faint`. |
+| `M_UV_bright` | 329 | −26 | AB mag | Bright-end cut for the simulation-stage galaxy field and bias. Written to the HDF5 as `M_UV_bright` (since 2026-11-26), which the analysis stage uses as its default (§13.3). |
+| `mean_galaxy_density` | 356 | 7.48 × 10⁻⁵ | Mpc⁻³ | In the analysis, only used with `--nbar config`. The default `--nbar catalogue` counts the selected halos instead. Plain Mpc⁻³ (§11.10). |
+| `GALAXY_WEIGHTING` | 395 | `"number"` | — | `number` \| `luminosity` \| `lightcone_sfr` (§11.15). It also picks the Kaiser form: catalogue fields get the additive form, `lightcone_sfr` the multiplicative one (§4.7). |
+| `galaxy_bias` | 406 | 8 | — | **Fallback only.** Overwritten by the catalogue estimator whenever a halo catalogue exists (§4.6). |
 
 **Cosmology and constants**
 
 | Parameter | Line | Value | Note |
 |---|---|---|---|
-| `OMEGA_M_0` | 136 | 0.315 | Used for `hubble_parameter()`, `cell_mass`, the wedge, and $f = \Omega_m(z)^{0.55}$. Comoving distances use `astropy` `Planck18` instead when 21cmFAST is importable — **change both** if you move off Planck 2018. |
-| `HUBBLE_CONSTANT` | 137 | 67.36 | $h = 0.6736$; the wedge buffer was converted at astropy's $h = 0.6766$ (0.4 % inconsistency, §5.3). |
-| `OMEGA_B_0` | **558** — inside the analytic-bias branch | 0.049 | Only affects the `galaxy_bias_hmf_analytic` cross-check, not the adopted $b_g$. |
-| `SPEED_OF_LIGHT_KMS` / `_MPS` | 142–143 | 3e5 / 3e8 | Rounded, not CODATA. |
-| `F_21_MHZ` / `F_21_HZ` | 144–145 | 1420.405 / derived | Do not edit. |
+| `OMEGA_M_0` | 411 | 0.315 | Used for `hubble_parameter()`, `cell_mass`, the wedge, and $f = \Omega_m(z)^{0.55}$. When 21cmFAST is importable, comoving distances use `astropy` `Planck18` instead, so **change both** if you move off Planck 2018. |
+| `HUBBLE_CONSTANT` | 412 | 67.36 | $h = 0.6736$. The wedge buffer was converted at astropy's $h = 0.6766$ (0.4 % inconsistency, §5.3). |
+| `OMEGA_B_0` | **1283**, inside the analytic-bias branch | 0.049 | Only affects the `galaxy_bias_hmf_analytic` cross-check, not the adopted $b_g$. |
+| `SPEED_OF_LIGHT_KMS` / `_MPS` | 417–418 | 3e5 / 3e8 | Rounded, not CODATA. |
+| `F_21_MHZ` / `F_21_HZ` | 419–420 | 1420.405 / derived | Do not edit. |
 
 **HERA instrument**
 
 | Parameter | Line | Value | Constraint / consequence |
 |---|---|---|---|
-| `HERA_DISH_DIAMETER` | 150 | 14.0 m | Sets the FoV wedge slope only (drawn, not masked — §5.3). |
-| `integration_time` | 151 | 1000 × 3600 s | $P_N \propto 1/t_\mathrm{int}$. |
-| `bandwidth` | 152 | 8 × 10⁶ Hz | **Must match the band the power spectrum is measured over.** It does not today at $\Delta z = 1$ (2.8× mismatch, `TODO.md` §P0.4). |
+| `HERA_DISH_DIAMETER` | 425 | 14.0 m | Sets the FoV wedge slope only (drawn, not masked; §5.3). |
+| `integration_time` | 426 | 1000 × 3600 s | $P_N \propto 1/t_\mathrm{int}$. |
+| `bandwidth` | 427 | 8 × 10⁶ Hz | Target sub-band width under `ESTIMATOR = "lightcone"` (P0.4). Each band then uses its own realised span (7.36 MHz in run `20260901_155921`). |
 
-**Wedge and binning**
+**Wedge, binning and estimator**
 
 | Parameter | Line | Value | Constraint / consequence |
 |---|---|---|---|
-| `wedge_buffer` | 158 | 0.0677 Mpc⁻¹ | **In Mpc⁻¹, not $h$ Mpc⁻¹.** Literature quotes 0.1 $h$ Mpc⁻¹ (Pober+2014); convert before entering. The SNR is extremely sensitive to it — 0.02 → 0.0677 costs 13× (§10). |
-| `n_bins_perp` / `n_bins_parallel` | 163–164 | 20 / 20 | 145 of the 400 bins are already empty; raising these makes that worse. |
-| `OUTPUT_DIR` / `OUTPUT_FILE` | 169–170 | `outputs/lightcone_data.h5` | Must agree with `run_pipeline.py --data`. |
+| `wedge_buffer` | 433 | 0.0677 Mpc⁻¹ | **In Mpc⁻¹, not $h$ Mpc⁻¹.** The literature quotes 0.1 $h$ Mpc⁻¹ (Pober+2014), so convert it before entering. |
+| `n_bins_perp` / `n_bins_parallel` | 438–439 | 20 / 20 | 166 of the 400 bins are empty in the production run. |
+| `ESTIMATOR` | 465 | `"lightcone"` | `coeval` \| `lightcone`. Read back by the analysis stage (`--estimator auto`). |
+| `LIGHTCONE_SAMPLING`, `GALAXY_MEAN_SUBTRACTION` | 471–472 | derived → `comoving`, `per_slice` | Follow `ESTIMATOR`. Override them individually only to isolate one P0 item. |
 
-**Hardcoded, but legitimately user-editable** (not in the config block — edit
-in place, and record it, because nothing else reports the change):
+**Reproducibility, compute and output**
+
+| Parameter | Line | Value | Note |
+|---|---|---|---|
+| `RANDOM_SEED` | 479 | 42 | Passed to `from_template(..., random_seed=)` at line 791. Any other value gives an independent realisation, which is the only way to get cosmic-variance error bars. Changing it invalidates the cache. |
+| `N_THREADS` | 493 | `resolve_n_threads()` | `N_THREADS` env → `SLURM_CPUS_PER_TASK` → `os.cpu_count()` → 1. Passed in `simulation_options` (line 810). |
+| `MINIMIZE_MEMORY` | 498 | `True` | Passed in `matter_options`. |
+| `OUTPUT_DIR` / `OUTPUT_FILE` | 503–504 | `outputs/lightcone_data.h5` | Must agree with `run_pipeline.py --data`. `--smoke-test` redirects it to `outputs/smoke_test/`. |
+
+**Hardcoded, but legitimately user-editable.** These sit outside the config
+block. Edit them in place and record the change, because nothing else reports
+it:
 
 | Item | Line | Value | Why you might change it |
 |---|---|---|---|
-| `random_seed` | 255 | 42 | Any other value gives an independent realisation — the *only* way to get cosmic-variance error bars. Changing it invalidates the 56 GB cache. |
-| Template name | 253–254 | `["simple"]` | Selects the whole astrophysical source model (§4.3). A different template changes `USE_TS_FLUCT` and the runtime by a large factor. |
-| `quantities` | 272 | 4 fields | Adding fields increases the HDF5 size; all four are consumed downstream. |
-| `apply_rsds` | 279 | `False` | If set `True`, the analytic Kaiser step in §5 must be **deleted**, not skipped, or RSDs apply twice (`TODO.md` §P1.3). |
-| `include_dvdr_in_tau21` | 278 | `False` | " |
-| `N_THREADS` | **never set** | template default = 1 | Single-threaded today. Set it via `simulation_options` in the `clone()` at line 258 if you request more than one core in R1. |
+| Template name | 789–790 | `["simple"]` | Selects the whole astrophysical source model (§4.3). A different template changes `USE_TS_FLUCT` and the runtime by a large factor. |
+| `_QUANTITIES` | 829 | 4 fields | Adding fields increases the HDF5 size. All four are consumed downstream. |
+| `apply_rsds` | 859 | `False` | If set `True`, the analytic Kaiser step in §5 must be **deleted**, not skipped, or RSDs apply twice (`TODO.md` §P1.3). |
+| `include_dvdr_in_tau21` | 858 | `False` | " |
 
 ### 13.3 Driver parameters — `run_pipeline.py` CLI
 
-Full table in §3.1. The four that matter for an HPC run:
+Full table in §3.1 and `run_pipeline.py --help`. The ones that matter for an HPC run:
 
 | Flag | Default | Why it matters on a cluster |
 |---|---|---|
 | `--sim` | `auto` | `auto` will **not** regenerate a stale HDF5 while the file exists (§11.7). Use `force` after any §13.2 edit. |
 | `--max-halos` | `0` (all) | The catalogue is 2.74 GB on disk and loads in full. Set this if the node's memory is tight; densities are rescaled by `halo_sampling_factor`. |
 | `--plots` | `all` | `--plots power snr` skips the catalogue read entirely; `--plots none` gives numbers only. |
-| `--m-uv-bright` | −22.0 | The analysis-stage bright cut. Keep it equal to `M_UV_bright` at `run_simulation.py:492`. |
+| `--m-uv-bright` | the simulation's | The analysis-stage bright cut. Resolved as: the flag, else the HDF5 `M_UV_bright` attribute, else `parameters.M_UV_bright` in the run manifest (the stored path, then `runs/sim_<run_id>.json` beside the HDF5), else −22 for pre-2026-09 files. The source is logged. A cut not brighter than `M_UV_limit` stops the run instead of selecting nobody. |
 | `--galaxy-weighting` | `number` | Only affects the `euclid` figure group's rebuilt δ_gal. It does **not** change the stored field or any power spectrum. |
+| `--nbar` | `catalogue` | `catalogue` takes $\bar n$ from this run's Euclid-selected halos. `config` uses the stored `mean_galaxy_density`. |
 | `--noise-model` | `scaling` | `physical` swaps the flat thermal-noise estimate for the HERA baseline-density model (Parsons 2017 Eq. 12). ~10³ larger, and `inf` where the array has no baselines. Changes every SNR number. |
 | `--mode-weighted` | off | Applies La Plante Eq. 19's `sqrt(N_patch dN)` weighting. Raises the total SNR ~10×. Changes every SNR number. |
 
@@ -1558,8 +1625,8 @@ parameters **from the HDF5 root attributes written by Stage 1**, not from
 
 | Group | Parameters | Editing the config block… |
 |---|---|---|
-| **A — read from HDF5 attrs** (fallback used only if the attribute is absent) | `n_bins_perp`, `n_bins_parallel`, `HUBBLE_CONSTANT`, `OMEGA_M_0`, `SPEED_OF_LIGHT_KMS`, `SPEED_OF_LIGHT_MPS`, `photoz_uncertainty`, `HERA_DISH_DIAMETER`, `F_21_HZ`, `wedge_buffer`, `integration_time`, `bandwidth`, `mean_galaxy_density`, `M_UV_limit` | …has **no effect** until the file is rewritten (`--sim force`) or the attribute is patched in place. See §11.7 for the patch route and its provenance record. Fallbacks are at `run_pipeline.py:264–339`. |
-| **B — baked into the stored field** | `galaxy_bias`, `beta_rsd` (the Kaiser boost is applied to `galaxy_overdensity` before writing), and all geometry (`HII_DIM`, `BOX_LEN`, `z_min`, `z_max`, `minimum_los_slices`, seed, template) | …requires a **full re-simulation**. Patching these attributes makes the file internally inconsistent — do not. |
+| **A — read from HDF5 attrs** (fallback used only if the attribute is absent) | `n_bins_perp`, `n_bins_parallel`, `HUBBLE_CONSTANT`, `OMEGA_M_0`, `SPEED_OF_LIGHT_KMS`, `SPEED_OF_LIGHT_MPS`, `photoz_uncertainty`, `HERA_DISH_DIAMETER`, `F_21_HZ`, `wedge_buffer`, `integration_time`, `bandwidth`, `mean_galaxy_density`, `M_UV_limit` | …has **no effect** until the file is rewritten (`--sim force`) or the attribute is patched in place. See §11.7 for the patch route and its provenance record. Fallbacks are the `data.get(...)` calls in `run_pipeline.py` (lines 381–527). |
+| **B — baked into the stored field** | `galaxy_bias`, `beta_rsd`, `rsd_method`, `GALAXY_WEIGHTING`, `ESTIMATOR` (the Kaiser step is applied to `galaxy_overdensity` before writing), and all geometry (`HII_DIM`, `BOX_LEN`, `z_min`, `z_max`, `minimum_los_slices`, seed, template) | …requires a **full re-simulation**. Patching these attributes makes the file internally inconsistent — do not. |
 | **C — live** | `--m-uv-bright`, `--galaxy-weighting`, `--plots`, `--format`, `--dpi`, `--max-halos`, `--data/--products/--figdir/--summary` | …takes effect on the next `run_pipeline.py` invocation, ~1.6 s from cached spectra. |
 
 ### 13.5 Run manifests and the 2026-08-20 SIGSEGV
@@ -1628,15 +1695,15 @@ Nothing checks these; violating one produces a plausible-looking wrong number.
    tables in §4.2 and the `minimum_los_slices` logic both assume it.
 2. `DIM = 3 × HII_DIM` — the 21cmFAST convention; break it deliberately or not
    at all.
-3. `M_UV_bright < M_UV_limit` (more negative), and `run_simulation.py:492` must
-   match `--m-uv-bright`.
+3. `M_UV_bright < M_UV_limit` (more negative). The analysis now enforces this
+   and follows the simulation's cut unless `--m-uv-bright` overrides it.
 4. `photoz_uncertainty` is **absolute**; `wedge_buffer` is in **Mpc⁻¹**.
-5. `bandwidth` must equal the frequency span the power spectrum is measured
-   over (`TODO.md` §P0.4).
-6. Widening `z_min`/`z_max` is gated on `TODO.md` §P0.1–P0.4 (§11.2).
+5. `bandwidth` sets the sub-band width under `ESTIMATOR = "lightcone"`; under
+   `coeval` it must equal the span the power spectrum is measured over (`TODO.md` §P0.4).
+6. A wide `z_min`/`z_max` (as now, Δz = 1) needs `ESTIMATOR = "lightcone"`; `coeval` is only valid on a thin slab (§11.2).
 7. `OUTPUT_FILE` must equal `run_pipeline.py --data`.
-8. Requesting more than one core in R1 does nothing unless `N_THREADS` is also
-   set (§13.2).
+8. `N_THREADS` follows `SLURM_CPUS_PER_TASK` when R1 requests cores; on a
+   shared node without SLURM, set the `N_THREADS` env var (§13.2).
 
 ### 13.7 Pre-flight checklist
 
@@ -1648,12 +1715,12 @@ Nothing checks these; violating one produces a plausible-looking wrong number.
 [ ] R5  EMAIL_TO updated; sendmail present (or accept a failed mail step)
 [ ] --- if any run_simulation.py value changed ---
 [ ] Group A/B edit  =>  launched with `--sim force`, not the default `auto`
-[ ] M_UV_bright (line 492) == --m-uv-bright
+[ ] --m-uv-bright either omitted or deliberate (the log names the cut's source)
 [ ] seed / template change recorded in CHANGELOG.md
 [ ] --- if BOX_LEN changed (§13.5) ---
 [ ] Pre-flight estimate printed no INT_MAX warning
 [ ] Node RAM >= the manifest's cost_estimate.resident_GB, plus the IC file
-[ ] N_THREADS set (its own default is 1)
+[ ] N_THREADS resolved as expected (printed at start; recorded in the manifest)
 ```
 
 After any failed run, read `outputs/runs/sim_<run_id>.json` first: `status`

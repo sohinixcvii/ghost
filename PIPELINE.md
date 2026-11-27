@@ -18,11 +18,11 @@ flowchart TD
 
     subgraph P1["Stage 1 — run_simulation.py (compute node)"]
         D --> D1["1. Derived quantities\nLOS geometry, node redshifts"]
-        D1 --> D2["2. run_lightcone()\n21cmFASTv4 — brightness_temp,\ndensity, neutral_fraction, halo_sfr"]
-        D2 --> D3["3a. determine_halo_catalog +\nperturb_halo_catalog\n(halo catalogue @ z_obs)"]
-        D3 --> D4["3b. Galaxy overdensity field\nδ_gal = SFR/⟨SFR⟩ − 1"]
+        D1 --> D2["2. run_lightcone()\n21cmFASTv4 — brightness_temp,\ndensity, neutral_fraction, halo_sfr\n(z = 6.5–7.5)"]
+        D2 --> D3["3a. determine_halo_catalog +\nperturb_halo_catalog\n(halo catalogue @ z_obs)\n+ PerturbedField δ_m @ z_obs"]
+        D3 --> D4["3b. Galaxy overdensity field\nGALAXY_WEIGHTING = number:\nδ_gal = N/⟨N⟩ − 1 (Euclid-selected)"]
         D4 --> D5["4. Galaxy bias b_g\n(HMF + Sheth-Tormen, Euclid M_UV cut)"]
-        D5 --> D6["5. Kaiser RSD\nδ_gal^s = (1+βμ²)δ_gal, β=f/b_g"]
+        D5 --> D6["5. Kaiser RSD\ncatalogue: δ_gal + fμ²δ_m\nlightcone_sfr: (1+βμ²)δ_gal"]
         D6 --> D7["6. Write HDF5"]
     end
 
@@ -33,7 +33,7 @@ flowchart TD
 
     subgraph P2["Stage 2 — src/analysis.py"]
         L --> M{"--analysis\nauto / force / skip"}
-        M -->|compute| N["2D cylindrical power spectra\nP_21, P_gal, P_21×gal"]
+        M -->|compute| N["2D cylindrical power spectra\nP_21, P_gal, P_21×gal\n(per sub-band under --estimator lightcone)"]
         N --> O[("outputs/analysis_products.h5\ncached spectra")]
         M -->|load cache| O
         O --> P["Photo-z damping W(k_∥)\nForeground wedge mask\nHERA noise + shot noise\nPer-mode & total SNR"]
@@ -41,13 +41,13 @@ flowchart TD
     end
 
     subgraph P3["Stage 3 — src/figures.py (Agg, headless)"]
-        P --> R["power_spectra_2d, galaxy_wedge,\nwedge_real_space, cross_snr,\nuncertainty_budget, photoz_suppression"]
-        Q --> T["galaxy_bias"]
+        P --> R["power_spectra_2d, power_spectra_1d,\ngalaxy_wedge, wedge_real_space,\ncross_snr, uncertainty_budget,\nphotoz_suppression"]
+        Q --> T["galaxy_bias, number_density"]
         L --> U["lightcone_fields, lightcone_slice,\nhalo_catalogue, sfr_relations,\nuv_luminosity_function,\nstellar_mass_muv, main_sequence,\nuv_selection_maps"]
         L --> Z["euclid_selected_catalogue,\nselected_galaxy_overdensity,\ngalaxy_overdensity_on_21cm\n(post-Euclid-cut δ_gal, rebuilt)"]
     end
 
-    R --> V[("outputs/figures/*.png")]
+    R --> V[("outputs/figures/figNN_*.png")]
     T --> V
     U --> V
     Z --> V
@@ -73,9 +73,9 @@ flowchart TD
 | # | Stage | Where it runs | Input | Output |
 |---|-------|----------------|-------|--------|
 | 0 | `submit_job.sh` — shell launcher: activates `21cmfast`, times the run, forwards its arguments to `run_pipeline.py`, emails a report via `sendmail` | HPC login/compute node | CLI arguments | `outputs/<job>_<timestamp>.log` |
-| 1 | `run_simulation.py` — 21cmFASTv4 lightcone, halo catalogue, galaxy field, bias estimate, Kaiser RSD. Invoked as a subprocess (always with `python -u`) when `--sim` says so | HPC compute node (headless, `matplotlib.use("Agg")`) | Config block at top of script | `outputs/lightcone_data.h5`, `outputs/runs/sim_<run_id>.json` |
+| 1 | `run_simulation.py` — 21cmFASTv4 lightcone, halo catalogue, galaxy field, bias estimate, Kaiser RSD (additive for catalogue fields). Invoked as a subprocess (always with `python -u`) when `--sim` says so | HPC compute node (headless, `matplotlib.use("Agg")`) | Config block at top of script | `outputs/lightcone_data.h5`, `outputs/runs/sim_<run_id>.json` |
 | 2 | `src/analysis.py` — cylindrical power spectra, then `compute_uncertainty_budget` (photo-$z$ damping, wedge excision, HERA noise, variance, SNR), Euclid selection, effective bias | Anywhere | `lightcone_data.h5` | `outputs/analysis_products.h5` |
-| 3 | `src/figures.py` — all 18 figures, `Agg` backend | Anywhere | Loaded data + spectra | `outputs/figures/*.png` |
+| 3 | `src/figures.py` — all 20 figures, `Agg` backend | Anywhere | Loaded data + spectra | `outputs/figures/figNN_*.png` |
 | 4 | `run_pipeline.py` summary | Anywhere | All of the above | `outputs/pipeline_summary.json` + console report |
 | — | `notebooks/plot_fields.ipynb`, `notebooks/analysis.ipynb` | Local machine or interactive HPC Jupyter session | `lightcone_data.h5` | Inline figures (same content, interactive) |
 
@@ -114,6 +114,8 @@ python run_pipeline.py --plots euclid         # only the post-Euclid-cut figures
 python run_pipeline.py --plots none            # numbers only, no figures
 python run_pipeline.py --max-halos 5000000     # cap catalogue memory
 python run_pipeline.py --format pdf --dpi 300  # publication-ready output
+python run_pipeline.py --m-uv-bright -24       # override the bright cut (default: the simulation's own)
+python run_pipeline.py --smoke-test            # pre-flight on a tiny box
 python run_pipeline.py --help                  # full option list
 
 # Interactive exploration of the same results
@@ -145,9 +147,11 @@ All commands must run inside the `21cmfast` conda environment
 |---|---|
 | `brightness_temp_field`, `density_field`, `neutral_fraction`, `galaxy_overdensity` | `(HII_DIM, HII_DIM, N_z)` lightcone fields (gzip-compressed) |
 | root attr `galaxy_weighting` | How `galaxy_overdensity` was built: `number` (default, `N/<N> - 1`), `lightcone_sfr`, or `luminosity` (`sum L_UV / <sum L_UV> - 1`) from the Euclid-selected catalogue. Set via `GALAXY_WEIGHTING` in `run_simulation.py`; the three modes are interchangeable downstream |
+| root attr `rsd_method` | Which Kaiser form was applied to `galaxy_overdensity`: `kaiser_additive` (`δ_gal + f μ² δ_m`, catalogue fields, since 2026-09-23) or `kaiser_multiplicative` (`(1 + β μ²) δ_gal`, `lightcone_sfr`). Absent from older files, which the pipeline reports as `kaiser_multiplicative` |
+| root attrs `estimator`, `lightcone_sampling`, `galaxy_mean_subtraction` | The P0 formalism the run was built for; `--estimator auto` follows `estimator` |
 | `lc_redshifts`, `lc_dist_Mpc` | Per-slice redshift and comoving distance |
 | `halo_catalog/{halo_masses, halo_coords, stellar_masses, sfr}` | Per-halo catalogue at `z_obs` (SFR in M☉ yr⁻¹) |
-| root attrs | Grid/box config, redshift range, galaxy bias, β_rsd, Euclid survey params, cosmology, HERA instrument params, wedge/binning settings |
+| root attrs | Grid/box config, redshift range, galaxy bias, β_rsd, Euclid survey params and footprint provenance, cosmology, HERA instrument params, wedge/binning settings, `run_id`/`run_manifest`. Full list: `docs/HPC.md` §4.8 |
 
 ### `outputs/analysis_products.h5` (Stage 2)
 
@@ -166,13 +170,15 @@ it be recomputed without re-running the simulation.
 
 ### `outputs/figures/` (Stage 3)
 
+Written as `figNN_<name>.<format>`, numbered by `FIGURE_ORDER` in
+`run_pipeline.py` (the README's figure-group table maps groups to numbers):
 `lightcone_fields`, `lightcone_slice`, `halo_catalogue`, `sfr_relations`,
 `uv_luminosity_function`, `stellar_mass_muv`, `main_sequence`,
 `uv_selection_maps`, `euclid_selected_catalogue`,
 `selected_galaxy_overdensity`, `galaxy_overdensity_on_21cm`,
-`power_spectra_2d`, `galaxy_wedge`,
-`wedge_real_space`, `cross_snr`, `uncertainty_budget`,
-`photoz_suppression`, `galaxy_bias`.
+`number_density`, `galaxy_bias`, `power_spectra_2d`, `power_spectra_1d`,
+`galaxy_wedge`, `wedge_real_space`, `photoz_suppression`,
+`uncertainty_budget`, `cross_snr`.
 
 ### `outputs/runs/sim_<run_id>.json` (Stage 1)
 
@@ -194,9 +200,14 @@ back to its manifest, and `pipeline_summary.json` echoes them under
 
 ### `outputs/pipeline_summary.json` (Stage 4)
 
-Simulation geometry, ⟨x_HI⟩, the large-scale cross-spectrum sign, photo-$z$
-smearing σ_r, both wedge slopes, the fraction of modes outside the wedge,
-noise levels, the total SNR, the Euclid selection counts, and ⟨b_g⟩.
+Simulation geometry, ⟨x_HI⟩, `beta_rsd` and `rsd_method`, the large-scale
+cross-spectrum sign, photo-$z$ smearing σ_r, both wedge slopes, the fraction
+of modes outside the wedge, noise levels, the total SNR, the per-sub-band
+results under `subbands` (lightcone estimator), the Euclid selection counts,
+⟨b_g⟩, and `source_run`.
+
+`--sweep-sigma-z σ …` additionally writes `outputs/sigma_z_sweep.json`, one
+budget row per σ_z.
 
 ### Foreground testing (notebook only)
 
@@ -212,20 +223,18 @@ docstring.
 See `README.md` for the full science background and equation references,
 `docs/HPC.md` for the complete parameter-level specification of the run (every
 configuration value, evaluated formula, output file, and known
-inconsistency), and `docs/project_update.md` for the latest run's numerical
-results.
+inconsistency; §10.1 has the latest run's numbers), and
+`docs/project_update.md` for the project status.
 
-> **Regenerate the stored HDF5 before trusting any numbers.** As of
-> 2026-08-04 the galaxy-bias calculation is corrected: any
-> `outputs/lightcone_data.h5` written earlier carries $b_g = 33.4$ (a
-> ν-convention error) and $\beta_\mathrm{rsd} = 0.030$ instead of 4.74 and
-> 0.210, so its `galaxy_overdensity` field has the wrong Kaiser boost. Run
-> `bash submit_job.sh --sim force` — the default `--sim auto` will not re-run
-> while the old file exists. See `docs/project_update.md` §4 and §11.
+> **The stored HDF5 predates the Kaiser shot-noise fix.** The 2026-09-01
+> production file (run `20260901_155921`) was written with the multiplicative
+> Kaiser form, which scales the catalogue field's shot noise by ×1.111
+> (`TODO.md` P1.6, fixed 2026-09-23). Re-run with `bash submit_job.sh --sim
+> force` to pick up the additive form. The default `--sim auto` will not re-run
+> while the old file exists. The effect is negligible at σ_z = 0.256.
 
-> **The redshift range is a deliberate smoke test.** `run_simulation.py` spans
-> only `z_min = 6.995` → `z_max = 7.005` ($L_\mathrm{LOS} = 3.5$ Mpc,
-> LOS oversampled $\sim 57\times$), giving a quasi-coeval slab. That matches
-> the power-spectrum estimator, which assumes LOS homogeneity. Widening it to
-> a true lightcone is gated on the estimator work in `TODO.md` §P0 — see the
-> fiducial-parameter table in `README.md` §4.
+> **The redshift range is a true lightcone.** `run_simulation.py` spans
+> $z = 6.5$–7.5 ($L_\mathrm{LOS} = 353$ Mpc, $N_z = 186$) with
+> `ESTIMATOR = "lightcone"` (`TODO.md` P0.5, 2026-09-01). The two must stay
+> consistent: the `coeval` estimator is only valid on a thin quasi-coeval
+> slab. See `docs/HPC.md` §13.2.

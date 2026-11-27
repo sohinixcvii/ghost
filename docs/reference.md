@@ -236,7 +236,7 @@ Section numbers below match the notebook's own headers.
 | `DIM` | `3 × HII_DIM` = **768** | High-res grid for initial conditions |
 | $z_\mathrm{min}$, $z_\mathrm{max}$ | **6.55, 7.45** | Lightcone redshift range — *derived* from $\Delta z = 2\sigma_z = 0.90$ (±1σ) |
 | $z_\mathrm{obs}$ | 7.0 | Reference redshift (midpoint of lightcone) |
-| $M_\mathrm{UV}$ window | $-22.66 < M_\mathrm{UV} < -18.0$ | Euclid galaxy selection — `M_UV_bright` / `M_UV_faint`, both from collaborators. `run_simulation.py` uses a bright end of $-22$ instead |
+| $M_\mathrm{UV}$ window | $-22.66 < M_\mathrm{UV} < -18.0$ | Euclid galaxy selection — `M_UV_bright` / `M_UV_faint`, both from collaborators. `run_simulation.py` uses $-26 < M_\mathrm{UV} < -22$ instead |
 | $\sigma_z$ | 0.45 | Euclid photo-$z$ uncertainty, **absolute — not $\sigma_z/(1+z)$**. Euclid's $\sigma_z/(1+z) < 0.05$ requirement is $\sigma_z \approx 0.45$ at $z = 7$; the earlier 0.059 was the fractional number used as though absolute |
 | $\bar{n}_\mathrm{gal}$ | $3\times10^{-3}\ h^3\ \mathrm{Mpc}^{-3}$ | Mean galaxy number density |
 | $b_\mathrm{gal}$ | **computed in-line**, $\approx 5.39$ | No fixed fallback — `galaxy_bias = 8` is commented out in the configuration cell. The value is calculated in **§3**, the analytic-galaxy-bias cell (`galaxy_bias = galaxy_bias_hmf`): a Simpson integral of the Sheth-Tormen halo bias weighted by the HMF over the Euclid-selected mass bins, $b_g = \int b_h\,\frac{dn}{d\log M}\,d\log M \big/ \int \frac{dn}{d\log M}\,d\log M$. Consumed downstream by §4's $\beta = f/b$. Requires `hmf` |
@@ -254,17 +254,19 @@ A refactored version of notebook 3 split into three independent parts for cluste
 | Parameter | Value | Description |
 |-----------|-------|-------------|
 | `SURVEY_AREA_DEG2` | 10 deg² | Euclid Deep Field Fornax footprint (RA 03:31:43.6, Dec −28:05:18.6) |
-| `PHOTOZ_N_SIGMA` | 1 | Box spans ±1σ_z of photo-z scatter → $\Delta z = 0.90$ |
+| `PHOTOZ_N_SIGMA` | 1 | Footprint LOS depth spans ±1σ_z of photo-z scatter → $\Delta z = 0.512$ (sizes the box only) |
 | `HII_DIM` | **256** | Simulation grid cells per side — *derived*, not hardcoded |
 | `BOX_LEN` | **486.33 Mpc** | Transverse box size — *derived* from the footprint at $z=7$ |
 | `DIM` | `3 × HII_DIM` = **768** | High-res grid for initial conditions |
-| $z_\mathrm{min}$, $z_\mathrm{max}$ | **6.995, 7.005** | Lightcone redshift range — smoke-test slab, see the note below |
+| $z_\mathrm{min}$, $z_\mathrm{max}$ | **6.5, 7.5** | Lightcone redshift range (`z_center = 7`, `z_width = 1`): $L_\mathrm{LOS} = 353$ Mpc, $N_z = 186$. See the note below |
 | $z_\mathrm{obs}$ | 7.0 | Reference redshift (midpoint) |
-| `minimum_los_slices` | 100 | Floor on $N_z$, overriding the cell-size-matched value |
-| $M_\mathrm{UV}$ limit | $< -18$ | Euclid galaxy selection (bright end $-22$) |
+| `minimum_los_slices` | 100 | Floor on $N_z$, overriding the cell-size-matched value (idle at $\Delta z = 1$) |
+| `ESTIMATOR` | `"lightcone"` | Per-sub-band, tapered power spectra with comoving LOS sampling and per-slice means (`TODO.md` P0) |
+| `GALAXY_WEIGHTING` | `"number"` | $\delta_\mathrm{gal} = N/\langle N\rangle - 1$ from the Euclid-selected catalogue |
+| $M_\mathrm{UV}$ limit | $< -22$ | Euclid galaxy selection (bright end $-26$) |
 | $\sigma_z$ | **0.256** | Euclid photo-$z$ uncertainty — **absolute**, not $\sigma_z/(1+z)$. Euclid Collab.: Allen et al. (2026), A&A 711, A25, Sect. 3 / Fig. 4: measured $\sigma_{\rm nmad} \le 0.032$, converted as $0.032\times(1+z)$. Supersedes 0.45, which was the *pre-launch requirement* $\sigma_z/(1+z) < 0.05$ rather than a measurement. Two caveats — worst-field bound, and the NMAD normalisation assumption — in `NUMBERS_AND_SOURCES.md` §5 |
 | $\bar{n}_\mathrm{gal}$ | $7.48\times10^{-5}\ \mathrm{Mpc}^{-3}$ | Mean galaxy number density — Euclid Collab.: Allen et al. (2026), A&A 711, A25, Table 2, $N/V$. **Plain Mpc⁻³, not $h^3$ Mpc⁻³.** Derived under the paper's own cosmology, not Planck18; see `NUMBERS_AND_SOURCES.md` §2 |
-| $b_\mathrm{gal}$ | 8 | Fallback only; overwritten by the halo-catalogue estimate ($\approx 4.7$) |
+| $b_\mathrm{gal}$ | 8 | Fallback only; overwritten by the halo-catalogue estimate (6.28 in the 2026-09-01 run) |
 | $t_\star$ | 0.5 | SFR timescale as a fraction of $t_H(z)$ — 570 Myr at $z=7$ |
 | $t_\mathrm{obs}$ | 1000 h | Integration time |
 | Bandwidth | 8 MHz | HERA per-band bandwidth |
@@ -272,38 +274,25 @@ A refactored version of notebook 3 split into three independent parts for cluste
 | PS binning | 20 × 20 | $(k_\perp, k_\parallel)$ bins |
 | Source model | `from_template(["simple"])`, `random_seed=42` | Grid-based halos, no Ts fluctuations |
 
-> **Thin-slab test configuration — deliberate, and currently required.** The
-> committed $z$ range spans only $\Delta z = 0.01$, i.e.
-> $L_\mathrm{LOS} = 3.5$ Mpc at $z = 7$. The cell-size-matched slice count
-> would be $N_z = 2$, but `minimum_los_slices` raises it to 100, giving a
-> 0.035 Mpc LOS cell against a 2 Mpc transverse cell — a $\sim 57\times$
-> oversampling along the line of sight. It produces a quasi-coeval slab with
-> negligible redshift evolution.
->
-> This is **not** merely a leftover. The power-spectrum estimator in
-> `src/analysis.py` assumes statistical homogeneity along the LOS, which only
-> holds for a quasi-coeval box, so configuration and formalism currently
-> match. Widening to a true lightcone ($z = 6.5$–$7.5$,
-> $L_\mathrm{LOS} = 350.8$ Mpc, $N_z = 175$) requires the estimator work in
-> [`TODO.md`](../TODO.md) §P0 first — otherwise the FFT is applied to unevenly
-> sampled ($20.4\%$ cell-size spread), redshift-evolving data. Treat the
-> resulting SNR as a smoke-test number, not a forecast.
+> **True lightcone since 2026-09-01** (`TODO.md` P0.5). The range was a
+> $\Delta z = 0.01$ quasi-coeval slab ($L_\mathrm{LOS} = 3.5$ Mpc) until the
+> lightcone estimator (P0.1–P0.4) landed. The range and `ESTIMATOR` must stay
+> consistent: `coeval` assumes LOS homogeneity and is only valid on a thin
+> slab. The production forecast is SNR ≈ 10⁻⁴³, a survey-strategy result
+> (`TODO.md` P0, [`galaxy_power_and_snr.md`](galaxy_power_and_snr.md)).
 
-> **The stored `outputs/lightcone_data.h5` is still stale.** The galaxy-bias
-> calculation has been corrected (see
-> [`project_update.md`](project_update.md) §4), which changes
-> `galaxy_bias` from 33.39 to 4.744 and $\beta_\mathrm{rsd}$ from 0.030 to
-> 0.210 — and therefore the `galaxy_overdensity` field, which carries the
-> Kaiser boost. Regenerate with `bash submit_job.sh --sim force`; the default
-> `--sim auto` will **not** re-run while the old file is present. With the
-> redshift range back at $\Delta z = 0.01$ this is a cheap re-run.
+> **The stored `outputs/lightcone_data.h5` predates the Kaiser shot-noise fix.**
+> The 2026-09-01 file applied the multiplicative Kaiser form, which scales the
+> count field's shot noise by ×1.111 (`TODO.md` P1.6, fixed 2026-09-23).
+> Regenerate it with `bash submit_job.sh --sim force`. The default `--sim auto`
+> will **not** re-run while the old file is present.
 
 **Galaxy bias.** Two estimators are computed at the end of Part 1:
 
 | Estimator | $b_g$ | Basis |
 |-----------|-------|-------|
-| Halo catalogue (**adopted**) | 4.74 | Per-halo $M_\mathrm{UV}$ from the catalogue's own SFR, then the mean Sheth-Tormen bias over the Euclid-selected halos. Inherits 21cmFAST's log-normal SFR scatter. |
-| Analytic HMF integral (cross-check) | 5.39 | Sheth-Tormen integrated over the mass function weighted by the *mean, scatter-free* scaling relation. |
+| Halo catalogue (**adopted**) | 6.28 (4.74 on the old 256 Mpc smoke test) | Per-halo $M_\mathrm{UV}$ from the catalogue's own SFR, then the mean Sheth-Tormen bias over the Euclid-selected halos. Inherits 21cmFAST's log-normal SFR scatter. |
+| Analytic HMF integral (cross-check) | 7.34 (5.39 on the old smoke test) | Sheth-Tormen integrated over the mass function weighted by the *mean, scatter-free* scaling relation. |
 
 Both are written to the HDF5 (`galaxy_bias`, `galaxy_bias_hmf_analytic`,
 `galaxy_bias_method`). The previously recorded $b_g = 33.4$ was an artefact of
@@ -643,28 +632,47 @@ constant in the Euclid survey-parameter block:
 
 | Value | Source of `delta_gal` |
 |-------|-----------------------|
-| `"lightcone_sfr"` (default) | the lightcone `halo_sfr` field, `sfr_field / mean_sfr - 1` — the original behaviour, and the only mode that evolves along the line of sight |
-| `"number"` | Euclid-selected catalogue, unit weights |
+| `"lightcone_sfr"` | the lightcone `halo_sfr` field, `sfr_field / mean_sfr - 1` — the original behaviour, and the only mode that evolves along the line of sight |
+| `"number"` (default) | Euclid-selected catalogue, unit weights |
 | `"luminosity"` | Euclid-selected catalogue, $L_\mathrm{UV}$ weights |
 
 The chosen array flows through the identical downstream path (Kaiser RSD →
 HDF5 `galaxy_overdensity` → `compute_all_power_spectra()`), and the mode is
-recorded as the root attribute `galaxy_weighting`.
+recorded as the root attribute `galaxy_weighting`. The one difference is the
+Kaiser form, described below.
 
 **The `euclid` figure group rebuilds the field regardless of that setting.**
 `figures.selected_galaxy_overdensity()` calls
 `galaxy_overdensity_from_catalogue()` itself, at `n_perp = HII_DIM`,
 `n_los = N_z`, `los_extent = BOX_LEN`, with the per-halo weight taken from
-`--galaxy-weighting`. It has to: under the default `"lightcone_sfr"` the stored
-field carries no magnitude cut at all, so plotting it would not show anything
-"after the Euclid cut". The rebuild is a figure-stage diagnostic — it never
+`--galaxy-weighting`. It has to: the stored field has had the Kaiser RSD step
+applied, and under `"lightcone_sfr"` it carries no magnitude cut at all, so
+plotting it would not show the real-space field "after the Euclid cut". The rebuild is a figure-stage diagnostic — it never
 reaches the power spectra or the stored HDF5.
 
-> **Line-of-sight caveat:** the halo catalogue is *coeval* at `z_obs` and spans
-> `BOX_LEN` along the LOS, whereas the lightcone spans `L_los`. The catalogue
-> modes are binned into an `(HII_DIM, HII_DIM, N_z)` grid so the shape matches
-> downstream, but they carry no redshift evolution along the LOS and their LOS
-> cell size is `BOX_LEN / N_z`.
+> **Line-of-sight caveat:** the halo catalogue is *coeval* at `z_obs`, whereas
+> the lightcone spans `L_los`. The catalogue modes are deposited over the
+> first `L_los` of the box into an `(HII_DIM, HII_DIM, N_z)` grid, so the two
+> fields share a geometry. They still carry no redshift evolution along the
+> LOS (`TODO.md` P1.9).
+
+### `src/analysis.py` — Kaiser redshift-space distortions
+
+| Function | Description |
+|----------|-------------|
+| `kaiser_rsd_from_matter(delta_gal, delta_matter, growth_rate, cell_size_perp, cell_size_los)` | Additive Kaiser form $\delta_g^s(\mathbf{k}) = \delta_g(\mathbf{k}) + f\mu^2\delta_m(\mathbf{k})$, LOS along the last axis, on a non-cubic grid. Preserves the mean and every $\mu = 0$ mode. Raises `ValueError` on mismatched shapes |
+
+`run_simulation.py` §5 uses it for the catalogue fields (`number`,
+`luminosity`) and the synthetic fallback, with $\delta_m$ the $z_\mathrm{obs}$
+`PerturbedField` density on the same slab as the halo deposit. The
+multiplicative $(1+\beta\mu^2)\,\delta_g$ also scales the Poisson noise of a
+count field, giving a shot noise of $\langle(1+\beta\mu^2)^2\rangle/\bar n$
+(×1.111 at $\beta = 0.159$) instead of $1/\bar n$. The additive form leaves
+it at $1/\bar n$ and needs no bias. The smooth `lightcone_sfr` field has no
+discreteness term and keeps the multiplicative form. The form used is stored
+as the `rsd_method` attribute (`kaiser_additive` / `kaiser_multiplicative`;
+older files are reported as multiplicative). See `TODO.md` P1.6 and
+[`HPC.md`](HPC.md) §4.7.
 
 ### `src/foregrounds.py` — foreground injection and parametrised removal
 
@@ -843,27 +851,27 @@ The analytical notebook (`21cm_galaxy_cross_uncertainty.ipynb`) requires only `n
 
 ## Test suite coverage
 
-`conda run -n 21cmfast pytest tests/ -v` — 146 tests, all passing in ~22 s. No
+`conda run -n 21cmfast pytest tests/ -v`: 396 tests, all passing in ~70 s (2026-11-26). No
 test invokes 21cmFAST: `tests/conftest.py` writes a synthetic
 `lightcone_data.h5` with the same schema (16² × 12 cells, 4 000 halos), so the
 whole suite runs offline.
 
 | File | Covers |
 |------|--------|
-| `test_analysis.py` | Cosmology helpers, the cylindrical power-spectrum estimator (shapes, symmetry, sign, and the analytic white-noise normalisation $P = \sigma^2 V_\mathrm{cell}$), wedge geometry, photo-$z$ kernel, thermal noise, SNR, Euclid selection, effective bias |
+| `test_analysis.py` | Cosmology helpers, the cylindrical power-spectrum estimator (shapes, symmetry, sign, and the analytic white-noise normalisation $P = \sigma^2 V_\mathrm{cell}$), wedge geometry, photo-$z$ kernel, thermal noise, SNR, Euclid selection, effective bias, and the additive Kaiser RSD (agreement with the multiplicative form on a noiseless field, shot noise left untouched, mean and $\mu = 0$ modes preserved) |
+| `test_uncertainty_budget.py` | The photo-$z$ / wedge / noise / SNR chain: a regression lock against the source notebook's transcribed formulas, the CLI overrides, and the HDF5 round trip of the `uncertainty_budget` group |
 | `test_dataio.py` | HDF5 loading, metadata accessors, halo subsampling, field/catalogue skipping, product-cache round trip and staleness detection |
 | `test_figures.py` | Headless backend, NaN filling, colormap, and that every one of the figure functions renders and writes a non-empty file |
 | `test_foregrounds.py` | Foreground shape/positivity, spectral smoothness and the leakage that survives it, the angular and frequency power laws, removal exactness at 0 % and 100 %, both removal bases, and end-to-end SNR degradation and recovery through the unmodified analysis chain |
 | `test_provenance.py` | Thread resolution from the environment (including malformed values), git/package capture, the volume-scaled cost estimate against both the reference run and the box that crashed, and that a manifest left mid-stage records the stage it died in |
-| `test_pipeline.py` | CLI parsing, each stage's `auto`/`force`/`skip` behaviour (with a stub simulation script), and end-to-end runs checking figures, cache reuse, and the summary JSON |
+| `test_pipeline.py` | CLI parsing, each stage's `auto`/`force`/`skip` behaviour (with a stub simulation script), and end-to-end runs checking figures, cache reuse, and the summary JSON (including `rsd_method`) |
+| `test_smoke_test.py` | The `--smoke-test` shape checkers on good and deliberately corrupted inputs, and the CLI wiring |
 | `test_galaxy_weighting.py` | The number- and luminosity-weighted `delta_gal` constructions: weight conservation, non-cubic grids, zero-mean normalisation, both formulas against manual recomputation, $\kappa_\mathrm{UV}$ scale-invariance, and the error paths |
-| `test_conversions.py` | Mass-resolution helpers: $\bar\rho_m$ against astropy, $H_0^2$ and $L^3$ scalings, the production-grid values, and total-box mass conservation |
+| `test_conversions.py` | Mass-resolution helpers: $\bar\rho_m$ against astropy, $H_0^2$ and $L^3$ scalings, the production-grid values, total-box mass conservation, and the magnitude/SFR round trips (`Muv_to_Luv` ↔ `Luv_to_Muv`, `sfr_to_Luv` ↔ `Luv_to_sfr`) |
+| `test_fov_to_cmpc.py` | `src/FOV_to_cMpc.py`: survey volume against the closed-form shell and its linearity in area, the solid-angle conversion, the transverse size, and the CLI (output and the inverted-range error) |
 
 > `src/FOV_to_cMpc.py` and the magnitude/SFR half of `src/conversions.py` are
-> still untested directly, though the conversion round-trips are exercised
-> indirectly through the selection and UVLF tests. The remaining first
-> candidates are the explicit identities `Muv_to_Luv` ↔ `Luv_to_Muv` and
-> `sfr_to_Luv` ↔ `Luv_to_sfr`.
+> now tested directly (`TODO.md` P2.1).
 
 ---
 

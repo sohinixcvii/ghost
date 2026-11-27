@@ -250,7 +250,12 @@ spectrum is shot-dominated (k ≳ 0.3). The consistent form is
 Poisson noise. The previous SFR-weighted all-halo field had negligible
 intrinsic shot noise, so this is new with the September switch.
 
-### 4.2 The Kaiser factor is applied to the Poisson noise
+### 4.2 The Kaiser factor is applied to the Poisson noise — fixed 2026-09-23
+
+> **Fixed** (`TODO.md` P1.6). Catalogue fields now use the additive form
+> δ_gal + f μ² δ_m, which leaves the Poisson noise at 1/n̄ (`docs/HPC.md`
+> §4.7). The numbers in §2 were measured on the 2026-09-01 file, which still
+> carries the ×1.111 shot noise. The next `--sim force` removes it.
 
 `run_simulation.py` §5 multiplies the whole stored `galaxy_overdensity` by
 (1 + βμ²) in Fourier space. For a Poisson-sampled field that boosts the shot

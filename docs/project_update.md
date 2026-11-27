@@ -27,8 +27,10 @@ and is kept as a record. The current state:
 - **Done since 2026-08-04:** the lightcone estimator (P0.1–P0.5), mode
   weighting and the physical HERA noise model, the galaxy field built from
   the selected sample with n̄ from the catalogue, the line-of-sight geometry
-  fixes, figure numbering, a σ_z sweep driver (`--sweep-sigma-z`), and
-  `FOV_to_cMpc` tests.
+  fixes, figure numbering, a σ_z sweep driver (`--sweep-sigma-z`),
+  `FOV_to_cMpc` tests, and two shot-noise fixes: P1.5 (counted once in σ_×)
+  and P1.6 (the additive Kaiser form `δ_gal + f μ² δ_m`, which leaves 1/n̄
+  unscaled). P1.6 needs `--sim force` to reach the stored file.
 - **Open physics:** survey strategy (P0), 21cmFAST's own RSD (P1.3),
   per-slice normalisation (P1.4), the bias excess (P1.8), the coeval galaxy
   snapshot (P1.9), a 1 Gpc box (P3), and modelling extensions (P4).

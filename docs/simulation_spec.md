@@ -7,8 +7,13 @@ written to be handed to whoever grants the allocation, and to be checked
 against before `sbatch` is typed.
 
 **Verified:** 2026-08-24, against `HEAD` on branch `test/methods`
-(`350a3fd`). Test suite: **245 passed**
+(`350a3fd`). Test suite then: **245 passed**
 (`conda run -n 21cmfast pytest tests/ -q`).
+
+> **This run has since been made:** run `20260901_155921` on 2026-09-01
+> ($z = 6.5$–7.5, 256² × 186 cells, 360 M halos). Its measured results are in
+> [`HPC.md`](HPC.md) §10.1. This document is kept as the pre-run specification
+> and cost estimate.
 
 **Companions.** [`HPC.md`](HPC.md) is the parameter-level ground truth for the
 run *as the code stands today*, including every known inconsistency;
